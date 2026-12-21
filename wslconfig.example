@@ -1,0 +1,5 @@
+# Copia este archivo a C:\Users\<tu-usuario>\.wslconfig y corre `wsl --shutdown`.
+# Pensado para una PC de 8 GB: Docker usa 5 GB y a Windows le quedan ~2.5 GB.
+[wsl2]
+memory=5GB
+swap=4GB

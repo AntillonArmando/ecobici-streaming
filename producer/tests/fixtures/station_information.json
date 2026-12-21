@@ -1,0 +1,11 @@
+{
+  "last_updated": 1766206800,
+  "ttl": 5,
+  "data": {
+    "stations": [
+      {"station_id": "1", "name": "001 Río Sena-Río Balsas", "lat": 19.4337, "lon": -99.1678, "capacity": 20},
+      {"station_id": "2", "name": "002 Río Guadalquivir-Río Balsas", "lat": 19.4310, "lon": -99.1712, "capacity": 23},
+      {"station_id": "3", "name": "Estación rota", "lat": 190.0, "lon": -99.17, "capacity": 15}
+    ]
+  }
+}

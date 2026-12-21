@@ -1,0 +1,18 @@
+{
+  "last_updated": 1766206800,
+  "ttl": 0,
+  "data": {
+    "es": {
+      "feeds": [
+        {"name": "system_information", "url": "https://example.test/gbfs/es/system_information.json"},
+        {"name": "station_information", "url": "https://example.test/gbfs/es/station_information.json"},
+        {"name": "station_status", "url": "https://example.test/gbfs/es/station_status.json"}
+      ]
+    },
+    "en": {
+      "feeds": [
+        {"name": "station_status", "url": "https://example.test/gbfs/en/station_status.json"}
+      ]
+    }
+  }
+}

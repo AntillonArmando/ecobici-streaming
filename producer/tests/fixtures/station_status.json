@@ -1,0 +1,18 @@
+{
+  "last_updated": 1766206800,
+  "ttl": 5,
+  "data": {
+    "stations": [
+      {"station_id": "1", "num_bikes_available": 7, "num_ebikes_available": 0, "num_bikes_disabled": 1,
+       "num_docks_available": 12, "num_docks_disabled": 0, "is_installed": 1, "is_renting": 1,
+       "is_returning": 1, "last_reported": 1766206790},
+      {"station_id": "2", "num_bikes_available": 0, "num_bikes_disabled": 0,
+       "num_docks_available": 23, "num_docks_disabled": 0, "is_installed": 1, "is_renting": 1,
+       "is_returning": 1, "last_reported": 1766206700},
+      {"station_id": "3", "num_bikes_available": -2, "num_docks_available": 5,
+       "is_installed": 1, "is_renting": 1, "is_returning": 1, "last_reported": 1766206795},
+      {"station_id": "4", "num_docks_available": 5, "is_installed": 1, "is_renting": 0,
+       "is_returning": 0, "last_reported": 1766206795}
+    ]
+  }
+}
