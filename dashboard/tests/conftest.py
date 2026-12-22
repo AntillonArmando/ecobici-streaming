@@ -15,17 +15,17 @@ def _utc(s):
 
 
 def build_lake(root: str, with_zero_station: bool = True) -> None:
-    """Tablas gold de ejemplo con el mismo esquema que escribe Spark."""
+    """Sample gold tables with the same schema Spark writes."""
     rng = np.random.default_rng(7)
     now = pd.Timestamp.now(tz="UTC").floor("s")
     bikes = rng.integers(0, 20, N).astype("int32")
     docks = rng.integers(0, 20, N).astype("int32")
-    if with_zero_station:  # estaciones reales con 0 bicis y 0 anclajes (bug que ya tuvimos)
+    if with_zero_station:  # real stations report 0 bikes and 0 docks (a bug we already hit)
         bikes[:3] = 0
         docks[:3] = 0
     cur = pd.DataFrame({
         "station_id": [str(i) for i in range(1, N + 1)],
-        "name": [f"{i:03d} Estación" for i in range(1, N + 1)],
+        "name": [f"{i:03d} Station" for i in range(1, N + 1)],
         "lat": rng.uniform(19.35, 19.45, N), "lon": rng.uniform(-99.21, -99.13, N),
         "capacity": (bikes + docks).astype("int32"),
         "num_bikes_available": bikes, "num_ebikes_available": np.zeros(N, "int32"),

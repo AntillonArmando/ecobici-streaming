@@ -1,4 +1,4 @@
-"""Lectura de las tablas gold con delta-rs (sin Spark)."""
+"""Reads the gold tables with delta-rs (no Spark needed)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ TZ = os.getenv("DISPLAY_TZ", "America/Mexico_City")
 
 
 def _path(*parts: str) -> str:
-    # Se lee en cada llamada (no al importar) para que cambiar DATA_ROOT surta efecto
+    # Read on every call (not at import time) so changes to DATA_ROOT take effect
     root = os.getenv("DATA_ROOT", "/data")
     return "/".join([root.rstrip("/"), "lake", *parts])
 
@@ -39,13 +39,13 @@ def load_current(root: str | None = None) -> pd.DataFrame:
     bikes = pd.to_numeric(df["num_bikes_available"], errors="coerce").fillna(0)
     docks = pd.to_numeric(df["num_docks_available"], errors="coerce").fillna(0)
     total = bikes + docks
-    # Hay estaciones con 0 bicis y 0 anclajes (fuera de servicio): sin división entre cero
+    # Some stations report 0 bikes and 0 docks (out of service): avoid dividing by zero
     df["fill_ratio"] = (bikes / total.where(total > 0)).fillna(0.0).astype("float64")
-    df["status"] = "disponible"
-    df.loc[df["num_bikes_available"] == 0, "status"] = "vacía"
-    df.loc[df["num_docks_available"] == 0, "status"] = "llena"
-    df.loc[(df["is_installed"] != 1) | (df["is_renting"] != 1) | (total == 0), "status"] = "fuera de servicio"
-    df["name"] = df["name"].fillna("Estación " + df["station_id"].astype(str))
+    df["status"] = "available"
+    df.loc[df["num_bikes_available"] == 0, "status"] = "empty"
+    df.loc[df["num_docks_available"] == 0, "status"] = "full"
+    df.loc[(df["is_installed"] != 1) | (df["is_renting"] != 1) | (total == 0), "status"] = "out of service"
+    df["name"] = df["name"].fillna("Station " + df["station_id"].astype(str))
     return df
 
 
@@ -57,7 +57,7 @@ def load_timeseries(hours: int = 24, root: str | None = None) -> pd.DataFrame:
         return df
     df["as_of_ts"] = pd.to_datetime(df["as_of_ts"], utc=True)
     df = df[df["as_of_ts"] >= since].sort_values("as_of_ts")
-    # Varios snapshots pueden compartir el mismo as_of_ts: nos quedamos con el último calculado
+    # Several snapshots can share the same as_of_ts: keep the most recently computed one
     df = df.drop_duplicates("as_of_ts", keep="last")
     df["as_of_ts"] = df["as_of_ts"].dt.tz_convert(TZ)
     return df
@@ -76,7 +76,7 @@ def load_activity(hours: int = 3, root: str | None = None) -> pd.DataFrame:
 
 
 def load_dq_latest(root: str | None = None) -> pd.DataFrame:
-    """Resultados de la corrida de calidad más reciente."""
+    """Results of the most recent data quality run."""
     path = _path("gold", "dq_results") if root is None else f"{root}/lake/gold/dq_results"
     df = _read(path)
     if df.empty:
@@ -104,5 +104,5 @@ def load_gaps(root: str | None = None) -> pd.DataFrame:
         return df
     for c in ("gap_start", "gap_end", "detected_ts"):
         df[c] = _local(df[c])
-    df["minutos"] = (df["duration_s"] / 60).round(1)
+    df["minutes"] = (df["duration_s"] / 60).round(1)
     return df.sort_values("gap_start", ascending=False)

@@ -6,21 +6,21 @@ A real-time data pipeline for Mexico City's public bike-share system (ECOBICI), 
 
 Stack: Python, Redpanda (Kafka API), Spark 3.5 Structured Streaming, Delta Lake 3.2, Apache Airflow 3.4, Streamlit, Docker Compose, GitHub Actions.
 
+![Dashboard demo](docs/img/demo.gif)
+
 ## Screenshots
 
 Live dashboard: about 677 stations colored by status, system-wide metrics and time series, all read from the gold tables.
 
-![Live dashboard](docs/img/dashboard-en-vivo.jpg)
+![Live dashboard](docs/img/live-dashboard.jpg)
 
 Data quality tab: the 11 hourly checks and the ingestion gaps they detected. All five gaps (25 minutes to 16 hours) are real; they happened when the laptop running the stack was off or asleep.
 
-![Data quality](docs/img/calidad-de-datos.jpg)
+![Data quality](docs/img/data-quality.jpg)
 
 Airflow: the hourly data quality DAG and the daily maintenance DAG. The failed runs are checks that caught those gaps, or runs that could not start while the laptop was asleep. None of them are pipeline errors.
 
 ![Airflow](docs/img/airflow.jpg)
-
-The dashboard labels are currently in Spanish.
 
 ## Architecture
 
