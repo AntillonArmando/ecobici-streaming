@@ -26,7 +26,7 @@ Airflow: the hourly data quality DAG and the daily maintenance DAG. The failed r
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 25, "rankSpacing": 45}}}%%
-flowchart LR
+flowchart TB
     subgraph SRC[Source]
         A[ECOBICI GBFS feed]
     end
