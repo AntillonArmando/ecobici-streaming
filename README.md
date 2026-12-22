@@ -1,210 +1,210 @@
 # ECOBICI Streaming
 
 [![CI](https://github.com/AntillonArmando/ecobici-streaming/actions/workflows/ci.yml/badge.svg)](https://github.com/AntillonArmando/ecobici-streaming/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Spark](https://img.shields.io/badge/Spark-3.5_Structured_Streaming-E25A1C?logo=apachespark&logoColor=white)
-![Kafka](https://img.shields.io/badge/Redpanda-Kafka_API-231F20?logo=apachekafka&logoColor=white)
-![Delta Lake](https://img.shields.io/badge/Delta_Lake-3.2-00ADD4)
-![Airflow](https://img.shields.io/badge/Airflow-3.4-017CEE?logo=apacheairflow&logoColor=white)
 
-Pipeline de datos en tiempo real sobre la disponibilidad de bicicletas de **ECOBICI** (CDMX), construido con el feed público [GBFS](https://gbfs.org/) del sistema: ingesta cada 30 s, procesamiento con Spark Structured Streaming en un lakehouse Delta (bronze / silver / gold), checks de calidad orquestados con Airflow y un dashboard en vivo.
+A real-time data pipeline for Mexico City's public bike-share system (ECOBICI), built on its public [GBFS](https://gbfs.org/) feed. A Python producer polls the feed every 30 seconds and publishes station changes to Kafka (Redpanda). Spark Structured Streaming processes them into a Delta Lake lakehouse (bronze, silver and gold layers). Apache Airflow runs hourly data quality checks and daily table maintenance, and a Streamlit dashboard shows the current state of the system.
 
-> Estado: **Fase 3 — Calidad de datos y orquestación** ✅
+Stack: Python, Redpanda (Kafka API), Spark 3.5 Structured Streaming, Delta Lake 3.2, Apache Airflow 3.4, Streamlit, Docker Compose, GitHub Actions.
 
-## Capturas
+## Screenshots
 
-**Dashboard en vivo**: ~677 estaciones coloreadas por estado, KPIs del sistema y series de tiempo, todo leído de las tablas gold.
+Live dashboard: about 677 stations colored by status, system-wide metrics and time series, all read from the gold tables.
 
-![Dashboard en vivo](docs/img/dashboard-en-vivo.jpg)
+![Live dashboard](docs/img/dashboard-en-vivo.jpg)
 
-**Calidad de datos**: 11 checks cada hora, todos en verde. Abajo, los 5 huecos de ingesta reales que detectó (de 25 min a 16 h), de cuando la PC que corre el stack estuvo apagada.
+Data quality tab: the 11 hourly checks and the ingestion gaps they detected. All five gaps (25 minutes to 16 hours) are real; they happened when the laptop running the stack was off or asleep.
 
-![Calidad de datos](docs/img/calidad-de-datos.jpg)
+![Data quality](docs/img/calidad-de-datos.jpg)
 
-**Airflow 3.4**: DAG de calidad cada hora y de mantenimiento (OPTIMIZE + VACUUM) diario. Las corridas en rojo no son errores del pipeline: son checks que detectaron esos huecos, o corridas que no pudieron arrancar con la PC dormida.
+Airflow: the hourly data quality DAG and the daily maintenance DAG. The failed runs are checks that caught those gaps, or runs that could not start while the laptop was asleep. None of them are pipeline errors.
 
 ![Airflow](docs/img/airflow.jpg)
 
-## Arquitectura
+The dashboard labels are currently in Spanish.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    A[GBFS ECOBICI] -->|poll 30s| B[Productor Python]
-    B --> C[(Redpanda<br/>station_status / station_information / dlq)]
-    C -->|Structured Streaming| D[bronze/events<br/>JSON crudo]
-    D --> E[silver/station_status<br/>MERGE idempotente]
-    D --> F[silver/station_information<br/>SCD1]
+    A[ECOBICI GBFS feed] -->|poll every 30 s| B[Python producer]
+    B --> C[(Redpanda<br/>status / information / dlq)]
+    C -->|Structured Streaming| D[bronze/events<br/>raw JSON]
+    D --> E[silver/station_status<br/>idempotent MERGE]
+    D --> F[silver/station_information<br/>SCD type 1]
     E --> G[gold/station_current<br/>+ system_timeseries]
-    E --> H[gold/station_activity_15m<br/>ventanas + watermark]
-    F -.enriquece.-> G
-    G & H --> I[Dashboard Streamlit<br/>delta-rs]
+    E --> H[gold/station_activity_15m<br/>windows + watermark]
+    F -.enriches.-> G
+    G & H --> I[Streamlit dashboard<br/>delta-rs]
     B -.heartbeat.-> J[(heartbeat topic)]
-    K[Airflow 3.4] -->|cada hora| L[Checks de calidad<br/>Spark batch]
+    K[Airflow 3.4] -->|hourly| L[Data quality checks<br/>Spark batch]
     J & C & D & E & G --> L
     L --> M[gold/dq_results<br/>gold/dq_gaps]
     M --> I
-    L -.check crítico falla.-> N[Alerta Discord/Slack]
-    K -->|diario 14:30| O[OPTIMIZE + VACUUM]
+    L -.critical failure.-> N[Discord / Slack alert]
+    K -->|daily| O[OPTIMIZE + VACUUM]
 ```
 
-| Componente | Tecnología |
+| Component | Technology |
 |---|---|
-| Broker | Redpanda (API compatible con Kafka) |
-| Productor | Python 3.12, `confluent-kafka`, `requests` |
-| Procesamiento | Spark 3.5 Structured Streaming (PySpark), estado en RocksDB |
-| Almacenamiento | Delta Lake 3.2 (medallion: bronze / silver / gold) |
-| Dashboard | Streamlit + pydeck, lee Delta con `deltalake` (delta-rs), sin Spark |
-| Orquestación | Apache Airflow 3.4 (TaskFlow, `airflow standalone`, LocalExecutor) |
-| Orquestación local | Docker Compose |
+| Message broker | Redpanda (Kafka-compatible) |
+| Producer | Python 3.12, `confluent-kafka`, `requests` |
+| Stream processing | Spark 3.5 Structured Streaming (PySpark), RocksDB state store |
+| Storage | Delta Lake 3.2, medallion layout (bronze, silver, gold) |
+| Dashboard | Streamlit and pydeck, reading Delta tables with `deltalake` (delta-rs) instead of Spark |
+| Orchestration | Apache Airflow 3.4 (TaskFlow API, `airflow standalone`, LocalExecutor) |
+| Local runtime | Docker Compose |
 
-## Cómo correrlo
+## Running it locally
 
-Requisitos: Docker Desktop (Windows/Mac) o Docker Engine con Compose v2. La configuración está ajustada para una PC de **8 GB de RAM**: el stack usa ~4.5 GB en su pico (cuando corre el check de calidad). En Windows con WSL 2, Docker toma por defecto solo la mitad de la RAM. Copia `wslconfig.example` a `C:\Users\<usuario>\.wslconfig` (5 GB + 4 GB de swap) y corre `wsl --shutdown`.
+Requirements: Docker Desktop (Windows or macOS) or Docker Engine with Compose v2.
 
-| Servicio | Memoria aprox. |
+The configuration is tuned for a machine with 8 GB of RAM. The stack peaks at about 4.5 GB while the hourly quality check runs. On Windows with WSL 2, Docker only gets half of the RAM by default, so copy `wslconfig.example` to `C:\Users\<user>\.wslconfig` (5 GB plus 4 GB of swap) and run `wsl --shutdown`.
+
+| Service | Approx. memory |
 |---|---|
 | Redpanda | 0.8 GB |
-| Spark Structured Streaming (driver 1 GB) | 1.3 GB |
+| Spark Structured Streaming (1 GB driver) | 1.3 GB |
 | Airflow standalone | 0.9 GB |
-| Check de calidad (JVM temporal, 1 vez por hora) | 1 GB |
-| Productor, Console, dashboard | 0.4 GB |
+| Quality check (short-lived JVM, once per hour) | 1 GB |
+| Producer, Redpanda Console, dashboard | 0.4 GB |
 
-```powershell
-Copy-Item .env.example .env        # bash: cp .env.example .env
-docker compose up -d --build       # la primera vez tarda (descarga Java, Spark y los JARs)
+```bash
+cp .env.example .env
+docker compose up -d --build   # the first build downloads Java, Spark and the connector JARs
 docker compose ps
 ```
 
-| Servicio | URL |
+Once the stack is running, these UIs are available on the same machine:
+
+| Service | Address |
 |---|---|
-| Dashboard | http://localhost:8501 |
-| Spark UI (pestaña *Structured Streaming*) | http://localhost:4040 |
-| Redpanda Console | http://localhost:8080 |
-| Airflow | http://localhost:8090 |
+| Dashboard | `localhost:8501` |
+| Spark UI (Structured Streaming tab) | `localhost:4040` |
+| Redpanda Console | `localhost:8080` |
+| Airflow | `localhost:8090` |
 
-Logs útiles:
+Useful logs:
 
-```powershell
+```bash
 docker compose logs -f producer --tail 20
 docker compose logs -f spark --tail 50
 ```
 
-Spark empieza leyendo desde el offset más antiguo de Kafka, así que la primera vez procesa todo lo que el productor juntó antes y luego sigue en tiempo real.
+Spark starts from the earliest Kafka offset, so on the first run it processes everything the producer has already collected and then continues in real time.
 
-## Topics
+## Kafka topics
 
-| Topic | Key | Política | Contenido |
+| Topic | Key | Retention | Content |
 |---|---|---|---|
-| `ecobici.station_status.v1` | `station_id` | retención 7 días | Un evento por cada cambio de estado de una estación |
-| `ecobici.station_information.v1` | `station_id` | `compact` | Catálogo de estaciones (nombre, coordenadas, capacidad) |
-| `ecobici.dlq.v1` | — | retención 14 días | Registros que no pasaron validación, con el motivo |
-| `ecobici.heartbeat.v1` | `producer` | retención 30 días | Un latido por ciclo: estadísticas, antigüedad del feed, errores |
+| `ecobici.station_status.v1` | `station_id` | 7 days | One event per station status change |
+| `ecobici.station_information.v1` | `station_id` | compacted | Station catalog (name, coordinates, capacity) |
+| `ecobici.dlq.v1` | none | 14 days | Records that failed validation, with the reason |
+| `ecobici.heartbeat.v1` | `producer` | 30 days | One heartbeat per polling cycle: counts, feed age, errors |
 
-Ejemplo de evento:
+Example event:
 
 ```json
 {
-  "event_id": "5b0e…",
+  "event_id": "5b0e...",
   "event_type": "station_status",
   "schema_version": 1,
   "source": "ecobici-gbfs",
   "event_time": 1766206790,
   "feed_last_updated": 1766206800,
   "ingested_at": 1766206801234,
-  "payload": { "station_id": "1", "num_bikes_available": 7, "num_docks_available": 12, "...": "..." }
+  "payload": { "station_id": "1", "num_bikes_available": 7, "num_docks_available": 12 }
 }
 ```
 
-## Tablas Delta
+## Delta tables
 
-| Capa | Tabla | Escritura | Contenido |
+| Layer | Table | Write mode | Content |
 |---|---|---|---|
-| bronze | `events` | append, partición `ingest_date` | Mensajes de Kafka tal cual (topic, offset, JSON) |
-| silver | `station_status` | MERGE insert-only, partición `event_date` | Un registro por cambio de estado, tipado y deduplicado |
-| silver | `station_information` | MERGE (SCD1) | Catálogo: nombre, coordenadas, capacidad |
-| gold | `station_current` | MERGE | Último estado por estación con su catálogo, lo que usa el mapa |
-| gold | `system_timeseries` | append | KPIs de todo el sistema por micro-batch |
-| gold | `station_activity_15m` | append (ventanas) | Cambios, mín/máx de bicis y latencia por estación cada 15 min |
+| bronze | `events` | append, partitioned by `ingest_date` | Kafka messages as received (topic, offset, JSON) |
+| silver | `station_status` | insert-only MERGE, partitioned by `event_date` | One typed, deduplicated row per status change |
+| silver | `station_information` | MERGE (SCD type 1) | Station catalog |
+| gold | `station_current` | MERGE | Latest state per station joined with its catalog (feeds the map) |
+| gold | `system_timeseries` | append | System-wide metrics per micro-batch |
+| gold | `station_activity_15m` | append (windows) | Changes, min/max bikes and ingestion lag per station every 15 minutes |
+| gold | `dq_results`, `dq_gaps` | append / MERGE | Data quality results and detected ingestion gaps |
 
-## Calidad de datos (fase 3)
+## Data quality
 
-El DAG `ecobici_data_quality` corre en el minuto 5 de cada hora y evalúa 11 checks. Los resultados se guardan en `gold/dq_results` y se ven en la pestaña **Calidad de datos** del dashboard.
+The `ecobici_data_quality` DAG runs at minute 5 of every hour and evaluates 11 checks. Results are written to `gold/dq_results` and shown in the dashboard.
 
-| Check | Severidad | Qué detecta |
+| Check | Severity | What it detects |
 |---|---|---|
-| `producer_alive` | crítico | Más de 3 min sin heartbeat del productor |
-| `ingest_gaps` | crítico | Huecos de más de 5 min entre heartbeats (p. ej. la PC se durmió) |
-| `lake_lag` | crítico | Kafka va más de 10 min adelante de bronze (Spark atorado) |
-| `silver_duplicates` | crítico | Llaves repetidas en silver (el MERGE debería dejarlas en 0) |
-| `silver_invalid_values` | crítico | Conteos nulos o negativos |
-| `producer_errors` | advertencia | Más de 20 % de ciclos con error en la última hora |
-| `source_freshness` | advertencia | El feed de ECOBICI no se actualiza hace más de 5 min |
-| `capacity_mismatch` | advertencia | Bicis + anclajes por encima de la capacidad de la estación |
-| `orphan_stations` | advertencia | Estaciones con estado pero sin catálogo |
-| `stale_stations` | advertencia | Estaciones activas que no reportan hace más de 24 h |
-| `dlq_messages` | advertencia | Mensajes en la dead letter queue en las últimas 24 h |
+| `producer_alive` | critical | No producer heartbeat for more than 3 minutes |
+| `ingest_gaps` | critical | New gaps of more than 5 minutes between heartbeats |
+| `lake_lag` | critical | Kafka is more than 10 minutes ahead of bronze (Spark is stuck) |
+| `silver_duplicates` | critical | Duplicate keys in silver (should always be 0) |
+| `silver_invalid_values` | critical | Null or negative counts |
+| `producer_errors` | warning | More than 20% of polling cycles failed in the last hour |
+| `source_freshness` | warning | The ECOBICI feed has not updated in more than 5 minutes |
+| `capacity_mismatch` | warning | Bikes plus docks exceed station capacity |
+| `orphan_stations` | warning | Stations with status but no catalog entry |
+| `stale_stations` | warning | Active stations that have not reported in 24 hours |
+| `dlq_messages` | warning | Messages in the dead-letter queue in the last 24 hours |
 
-- **Heartbeat del productor**: un latido por ciclo en `ecobici.heartbeat.v1`. El productor solo publica cambios, así que la falta de mensajes de estado no distingue "no hubo movimiento" (madrugada) de "el productor no corrió". El heartbeat sí lo distingue.
-- **Cada hueco alerta una sola vez**: los huecos se guardan en `gold/dq_gaps` con un MERGE por `gap_start`, y el check crítico solo evalúa los que no estaban registrados.
-- **Alertas**: si falla un check crítico, la tarea falla y el callback manda **un solo** mensaje con el detalle a Discord o Slack. Se configura con `ALERT_WEBHOOK_URL` en `.env`; si está vacío, la alerta queda en el log.
-- **Mantenimiento** (`ecobici_maintenance`, diario a las 14:30): OPTIMIZE compacta los archivos pequeños que deja el streaming y VACUUM borra los de más de 7 días. Las particiones que el streaming sigue escribiendo se excluyen para no provocar conflictos de concurrencia.
+The producer only publishes changes, so a lack of status messages cannot tell "nothing changed" (common at night) apart from "the producer was not running". The heartbeat topic resolves that. Each detected gap is stored once in `gold/dq_gaps` (MERGE on `gap_start`), and only gaps not seen before can fail the critical check, so a single outage produces a single alert.
 
-## Decisiones de diseño
+When a critical check fails, the task fails and a callback sends one message with the details to a Discord or Slack webhook, configured with `ALERT_WEBHOOK_URL` in `.env`. Without a webhook the alert goes to the task log.
 
-**Ingesta (fase 1)**
+The `ecobici_maintenance` DAG runs OPTIMIZE to compact the small files left by streaming writes, then VACUUM with a 7-day retention. Partitions still being written by the stream are excluded to avoid concurrency conflicts.
 
-- **Key por `station_id`**: todos los eventos de una estación caen en la misma partición, así se conserva su orden.
-- **Solo publica cambios** (`PUBLISH_ONLY_CHANGES`): compara `last_reported` y descarta lo repetido, porque el feed regresa todas las estaciones en cada consulta.
-- **Productor idempotente** (`enable.idempotence`, `acks=all`) y **dead letter queue** para los registros inválidos.
-- **Auto-discovery GBFS** (1.x, 2.x y 3.0), respeta el `ttl` y reintenta con backoff exponencial.
+## Design decisions
 
-**Procesamiento (fase 2)**
+Ingestion
 
-- **Medallion encadenado por Delta**: cada capa es una query de streaming que lee la tabla anterior. Cada query tiene su propio checkpoint, así que puede reiniciarse o reprocesarse por separado.
-- **Silver idempotente con MERGE**: al reiniciarse, el productor reenvía las 677 estaciones. El MERGE por `(station_id, last_reported_ts)` evita duplicados sin guardar estado en Spark, y el filtro explícito por `event_date` hace que Delta solo lea las particiones del batch.
-- **Tiempo de evento**: las ventanas usan `last_reported` (cuándo pasó), no la hora de procesamiento. El watermark de 1 hora acota el estado. Los eventos más atrasados se conservan en silver y se pueden recalcular en batch (fase 3).
-- **`station_current` solo avanza**: un evento atrasado no pisa un estado más reciente (`s.last_reported_ts > t.last_reported_ts`).
-- **Escrituras idempotentes en foreachBatch** con `txnAppId`/`txnVersion`: si Spark reintenta un micro-batch, Delta descarta la escritura repetida.
-- **Banderas tolerantes**: `is_installed` y similares se leen como texto y se normalizan (`1`/`true`, `0`/`false`), porque las distintas versiones de GBFS usan formatos distintos.
-- **El dashboard no usa Spark**: lee las tablas gold con delta-rs. Arranca en segundos y monta el lake en solo lectura.
-- **Contenedores sin root** y JARs descargados en el `docker build`, así el arranque no depende de Maven.
+- Events are keyed by `station_id`, so all events for a station land in the same partition and keep their order.
+- The producer compares `last_reported` with the last value it saw and only publishes changes. The feed returns every station on every request, so this removes most of the volume.
+- Idempotent producer (`enable.idempotence`, `acks=all`), and a dead-letter queue so bad records never stop the pipeline.
+- Feed URLs come from GBFS auto-discovery (versions 1.x, 2.x and 3.0) and are rediscovered on failure. The producer respects the feed's `ttl` and retries with exponential backoff.
 
-## Pruebas
+Processing
 
-40 pruebas que corren en cada `push` con GitHub Actions (badge arriba):
+- Each medallion layer is its own streaming query reading the previous Delta table, with its own checkpoint, so layers can be restarted or reprocessed independently.
+- Silver is idempotent: when the producer restarts it republishes all stations, and an insert-only MERGE on `(station_id, last_reported_ts)` drops the duplicates without keeping state in Spark. An explicit `event_date` predicate keeps the MERGE limited to the partitions in each batch.
+- Windows use event time (`last_reported`), not processing time. A 1-hour watermark bounds the state; anything later than that is still kept in silver.
+- `station_current` only moves forward: a late event never overwrites a newer state.
+- `foreachBatch` writes use `txnAppId`/`txnVersion`, so if Spark retries a micro-batch, Delta ignores the duplicate write.
+- Boolean flags such as `is_installed` are read as strings and normalized, because GBFS versions encode them differently (`1`/`0` or `true`/`false`).
+- The dashboard reads the gold tables with delta-rs, starts in seconds and mounts the lake read-only.
+- Containers run as non-root users, and connector JARs are downloaded at build time so startup does not depend on Maven Central.
+
+## Testing
+
+40 tests run on every push with GitHub Actions:
 
 ```bash
-cd producer && python -m pytest -q    # 12: discovery GBFS, validación, DLQ, deduplicación, heartbeat
-cd spark && python -m pytest -q       # 21: transformaciones y checks de calidad (requiere Java 17+)
-cd airflow && PYTHONPATH=dags:tests/stub python -m pytest -q   # 3: los DAGs cargan, formato de alertas
-cd dashboard && python -m pytest -q   # 4: renderiza con datos y sin datos, en UTC y en hora de CDMX
+cd producer && python -m pytest -q                              # 12 tests: GBFS discovery, validation, DLQ, deduplication, heartbeat
+cd spark && python -m pytest -q                                 # 21 tests: transformations and quality checks (Java 17+)
+cd airflow && PYTHONPATH=dags:tests/stub python -m pytest -q    # 3 tests: DAG loading and alert formatting
+cd dashboard && python -m pytest -q                             # 4 tests: rendering with and without data, in UTC and Mexico City time
 ```
 
-- Las transformaciones de Spark y los checks de calidad son **funciones puras** (DataFrame → DataFrame / resultados), así que se prueban en batch con datos en memoria, sin Kafka ni Delta.
-- Los checks se prueban con escenarios reales: un hueco de 9 h, estaciones sin reportar desde noviembre, Spark atorado, heartbeats que llegan durante el propio check.
-- Cada bug encontrado en producción quedó cubierto con una prueba: estaciones con 0 bicis y 0 anclajes, el desfase de 6 h por zona horaria y las alertas repetidas.
-- Los DAGs se probaron de punta a punta con `airflow dags test`, usando un stub de Spark y un webhook local.
+Spark transformations and quality checks are written as pure functions over DataFrames, so they are tested in batch with in-memory data, without Kafka or Delta. The quality checks are tested against scenarios that actually happened: a 9-hour gap, stations that stopped reporting weeks ago, a stalled Spark job, and a heartbeat arriving while the check itself was running. Every bug found while running the pipeline on real data has a regression test. The DAGs were also run end to end with `airflow dags test`, using a Spark stub and a local webhook.
 
-## Retos y lo que aprendí
+## Lessons learned
 
-**Un build "colgado" que no era de red.** El build de la imagen de Airflow se quedaba horas en `apt-get` y luego en un simple `mkdir`. Parecía un problema de mirrors, pero un `mkdir` no descarga nada. La causa: en una PC de 8 GB, Docker (WSL 2) solo tenía 3.5 GB y los contenedores ya usaban 2.76 GB, así que no había memoria para arrancar los contenedores temporales del build. Lo resolví asignando 5 GB + swap con `.wslconfig` y bajando la memoria de Spark, Redpanda y Airflow para que todo el stack quepa en ~4.5 GB.
+**A build that looked like a network problem.** The Airflow image build hung for hours on `apt-get` and later on a plain `mkdir`, which does not touch the network. The real cause was memory: on an 8 GB laptop, Docker on WSL 2 had 3.5 GB and the running containers were already using 2.76 GB, leaving too little to start the temporary build containers. Giving Docker 5 GB plus swap and lowering the memory settings of Spark, Redpanda and Airflow fixed it, and the whole stack now fits in about 4.5 GB.
 
-**Duplicados tras reiniciar el productor.** El productor solo publica cambios, pero recuerda en memoria qué estaciones ya vio. Al reiniciarse reenvía las 677. Silver se volvió idempotente con un `MERGE` insert-only por `(station_id, last_reported_ts)`, sin guardar estado en Spark.
+**Duplicates after producer restarts.** The producer keeps the last-seen state of each station in memory, so after a restart it republishes all 677 stations. Making silver idempotent with an insert-only MERGE solved this without adding state to Spark.
 
-**"No hubo cambios" vs. "el productor no corrió".** Como el productor solo publica cambios, la falta de mensajes en la madrugada era ambigua. Agregué un heartbeat por ciclo, y con él la detección de huecos encontró cinco apagones reales de la PC, de 25 minutos a 16 horas.
+**Telling "no changes" from "not running".** Because only changes are published, silence at night was ambiguous. Adding a heartbeat made it possible to detect real outages, and the pipeline has since caught five of them.
 
-**Datos reales que los fixtures no tenían.** Estaciones con 0 bicis y 0 anclajes tiraban el dashboard (división entre cero), y la métrica de frescura salía 6 h desfasada porque el contenedor corre en UTC. Las dos cosas se corrigieron y quedaron con prueba.
+**Real data the fixtures did not cover.** Stations reporting 0 bikes and 0 docks crashed the dashboard with a division by zero, and the freshness metric was off by 6 hours because the container runs in UTC. Both are fixed and covered by tests.
 
-**Orquestar en una laptop.** El mantenimiento programado a las 3:30 nunca corría porque la PC dormía a esa hora, y cada hueco alertaba varias veces. Lo moví a las 14:30 e hice que cada hueco alerte una sola vez. La solución de fondo, que el stack corra 24/7, es la fase 4.
+**Scheduling on a laptop.** The nightly maintenance run never started because the laptop was asleep at that hour, and each outage triggered several alerts. Maintenance now runs in the afternoon and each gap alerts once. Running the stack in the cloud, planned for phase 4, removes the underlying problem.
 
 ## Roadmap
 
-- [x] **Fase 1** — Ingesta GBFS → Redpanda
-- [x] **Fase 2** — Spark Structured Streaming → Delta Lake (bronze / silver / gold) + dashboard
-- [x] **Fase 3** — Calidad de datos, alertas y mantenimiento del lake con Airflow 3
-- [ ] **Fase 4** — Despliegue en Azure con Terraform, Key Vault y Checkov en CI
-- [ ] **Fase 5** — Predicción de disponibilidad por estación y hora
+- [x] Phase 1: GBFS ingestion into Redpanda
+- [x] Phase 2: Spark Structured Streaming into Delta Lake (bronze, silver, gold) and dashboard
+- [x] Phase 3: data quality checks, alerting and table maintenance with Airflow 3
+- [ ] Phase 4: deployment to Azure with Terraform, Key Vault and Checkov in CI
+- [ ] Phase 5: availability forecasting per station and hour
 
-## Fuente de datos
+## Data source
 
-Feed GBFS público de ECOBICI: `https://gbfs.mex.lyftbikes.com/gbfs/gbfs.json`, registrado en el [catálogo oficial de sistemas GBFS](https://github.com/MobilityData/gbfs/blob/master/systems.csv).
+ECOBICI public GBFS feed: `https://gbfs.mex.lyftbikes.com/gbfs/gbfs.json`, listed in the [official GBFS systems catalog](https://github.com/MobilityData/gbfs/blob/master/systems.csv).
