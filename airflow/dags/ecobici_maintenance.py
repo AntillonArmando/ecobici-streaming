@@ -1,7 +1,7 @@
 """Mantenimiento diario del lake: OPTIMIZE (compacta archivos pequeños) y VACUUM.
 
-Corre de madrugada, cuando ECOBICI casi no tiene movimiento y el streaming
-escribe poco.
+Corre a las 14:30: si la PC está dormida en la madrugada, una corrida a las
+3:30 nunca llega a arrancar. En la nube (fase 4) se puede volver a la madrugada.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ TZ = pendulum.timezone("America/Mexico_City")
 
 @dag(
     dag_id="ecobici_maintenance",
-    schedule="30 3 * * *",  # 3:30 am hora de CDMX
+    schedule="30 14 * * *",  # 2:30 pm hora de CDMX
     start_date=pendulum.datetime(2026, 12, 20, tz=TZ),
     catchup=False,
     max_active_runs=1,

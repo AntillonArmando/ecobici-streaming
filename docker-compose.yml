@@ -130,6 +130,7 @@ services:
       - lake-data:/data
       - airflow-db:/opt/airflow/db
       - ./airflow/dags:/opt/airflow/dags:ro   # editas un DAG y Airflow lo recarga solo
+      - ./spark/src:/opt/ecobici/src:ro       # checks y mantenimiento sin reconstruir la imagen
     ports:
       - "8090:8080"   # UI de Airflow (8080 ya es de Redpanda Console)
     restart: unless-stopped

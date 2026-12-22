@@ -148,3 +148,21 @@ def test_to_rows_serializa(spark):
     assert json.loads(df.where("check_name = 'producer_alive'").first()["details"])["last_heartbeat"]
     s = quality.summarize(list(r.values()))
     assert s["passed"] == 11 and not s["critical_failed"]
+
+
+def test_hueco_ya_registrado_no_vuelve_a_alertar(spark):
+    beats = every(NOW - timedelta(hours=3), NOW - timedelta(hours=1)) + every(NOW - timedelta(minutes=30), NOW)
+    hb = quality.parse_heartbeats(hb_kafka(spark, beats))
+    gaps = quality.find_gaps(hb, 300)
+    assert gaps.count() == 1
+    # primera corrida: no hay registro previo, el hueco es nuevo
+    assert quality.unseen_gaps(gaps, None).count() == 1
+    # siguiente corrida: el hueco ya está en gold/dq_gaps
+    known = gaps.select("gap_start")
+    assert quality.unseen_gaps(gaps, known).count() == 0
+
+
+def test_productor_vivo_nunca_negativo(spark):
+    beats = every(NOW - timedelta(hours=1), NOW + timedelta(seconds=80))  # llegó durante el check
+    r = run(spark, beats)
+    assert r["producer_alive"].observed == 0.0 and r["producer_alive"].passed

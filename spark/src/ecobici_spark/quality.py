@@ -59,7 +59,7 @@ DQ_GAPS = StructType([
 class Thresholds:
     producer_silence_s: float = 180       # sin heartbeat por más de 3 min = productor caído
     max_gap_s: float = 300                # hueco de ingesta: más de 5 min entre heartbeats
-    gap_lookback_h: float = 2             # el check crítico solo mira huecos recientes
+    gap_lookback_h: float = 2             # y solo huecos que terminaron hace poco
     error_ratio: float = 0.2              # >20% de ciclos con error en la última hora
     source_age_s: float = 300             # el feed de ECOBICI no se actualiza hace 5 min
     lake_lag_s: float = 600               # Kafka va 10 min adelante de bronze = Spark atorado
@@ -100,6 +100,13 @@ def find_gaps(heartbeats: DataFrame, max_gap_s: float) -> DataFrame:
                     "duration_s"))
 
 
+def unseen_gaps(gaps: DataFrame, known: DataFrame | None) -> DataFrame:
+    """Huecos que no estaban registrados en gold/dq_gaps: cada hueco alerta una sola vez."""
+    if known is None:
+        return gaps
+    return gaps.join(known.select("gap_start"), "gap_start", "left_anti")
+
+
 # --- evaluación (pura) -------------------------------------------------------
 
 def _secs(a: datetime, b: datetime) -> float:
@@ -128,7 +135,8 @@ def evaluate(
 
     # 1. ¿El productor está vivo?
     last = heartbeats.agg(F.max("ts").alias("m")).first()["m"]
-    silence = _secs(now, last) if last else None
+    # max(0, ...): un heartbeat puede llegar mientras corre el check y quedar "en el futuro"
+    silence = max(0.0, _secs(now, last)) if last else None
     out.append(CheckResult(
         "producer_alive", "critical",
         passed=silence is not None and silence <= t.producer_silence_s,
@@ -283,13 +291,16 @@ def run_quality(spark: SparkSession, settings, lookback_h: int = 24,
                      .where(F.col("event_date") >= F.date_sub(F.current_date(), 1)))
     current = spark.read.format("delta").load(p.gold_current)
 
-    results = evaluate(now=now, heartbeats=hb, gaps=gaps, kafka_status_max_ts=kafka_max,
+    ensure_table(spark, p.gold_dq_results, DQ_RESULTS)
+    ensure_table(spark, p.gold_dq_gaps, DQ_GAPS)
+    known = spark.read.format("delta").load(p.gold_dq_gaps)
+    fresh_gaps = unseen_gaps(gaps, known).cache()
+
+    results = evaluate(now=now, heartbeats=hb, gaps=fresh_gaps, kafka_status_max_ts=kafka_max,
                        bronze_max_kafka_ts=bronze_max, silver_recent=silver_recent,
                        current=current, dlq_count=dlq_count, t=t)
 
     # Resultados (append) y huecos (MERGE por gap_start: se registra cada hueco una vez)
-    ensure_table(spark, p.gold_dq_results, DQ_RESULTS)
-    ensure_table(spark, p.gold_dq_gaps, DQ_GAPS)
     run_id = str(uuid.uuid4())
     spark.createDataFrame(to_rows(results, run_id, now), DQ_RESULTS) \
         .write.format("delta").mode("append").save(p.gold_dq_results)
@@ -303,6 +314,7 @@ def run_quality(spark: SparkSession, settings, lookback_h: int = 24,
                  "PASS" if r.passed else "FAIL", r.observed)
     hb.unpersist()
     gaps.unpersist()
+    fresh_gaps.unpersist()
     return results
 
 

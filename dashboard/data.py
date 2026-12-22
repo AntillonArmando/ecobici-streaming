@@ -9,12 +9,13 @@ import pandas as pd
 from deltalake import DeltaTable
 from deltalake.exceptions import TableNotFoundError
 
-DATA_ROOT = os.getenv("DATA_ROOT", "/data")
 TZ = os.getenv("DISPLAY_TZ", "America/Mexico_City")
 
 
 def _path(*parts: str) -> str:
-    return "/".join([DATA_ROOT.rstrip("/"), "lake", *parts])
+    # Se lee en cada llamada (no al importar) para que cambiar DATA_ROOT surta efecto
+    root = os.getenv("DATA_ROOT", "/data")
+    return "/".join([root.rstrip("/"), "lake", *parts])
 
 
 def _read(path: str, filters=None, columns=None) -> pd.DataFrame:

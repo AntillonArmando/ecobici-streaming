@@ -1,8 +1,29 @@
 # ECOBICI Streaming
 
-Pipeline de datos en tiempo real sobre la disponibilidad de bicicletas de **ECOBICI** (CDMX), construido con el feed público [GBFS](https://gbfs.org/) del sistema.
+[![CI](https://github.com/AntillonArmando/ecobici-streaming/actions/workflows/ci.yml/badge.svg)](https://github.com/AntillonArmando/ecobici-streaming/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Spark](https://img.shields.io/badge/Spark-3.5_Structured_Streaming-E25A1C?logo=apachespark&logoColor=white)
+![Kafka](https://img.shields.io/badge/Redpanda-Kafka_API-231F20?logo=apachekafka&logoColor=white)
+![Delta Lake](https://img.shields.io/badge/Delta_Lake-3.2-00ADD4)
+![Airflow](https://img.shields.io/badge/Airflow-3.4-017CEE?logo=apacheairflow&logoColor=white)
+
+Pipeline de datos en tiempo real sobre la disponibilidad de bicicletas de **ECOBICI** (CDMX), construido con el feed público [GBFS](https://gbfs.org/) del sistema: ingesta cada 30 s, procesamiento con Spark Structured Streaming en un lakehouse Delta (bronze / silver / gold), checks de calidad orquestados con Airflow y un dashboard en vivo.
 
 > Estado: **Fase 3 — Calidad de datos y orquestación** ✅
+
+## Capturas
+
+**Dashboard en vivo**: ~677 estaciones coloreadas por estado, KPIs del sistema y series de tiempo, todo leído de las tablas gold.
+
+![Dashboard en vivo](docs/img/dashboard-en-vivo.jpg)
+
+**Calidad de datos**: 11 checks cada hora, todos en verde. Abajo, los 5 huecos de ingesta reales que detectó (de 25 min a 16 h), de cuando la PC que corre el stack estuvo apagada.
+
+![Calidad de datos](docs/img/calidad-de-datos.jpg)
+
+**Airflow 3.4**: DAG de calidad cada hora y de mantenimiento (OPTIMIZE + VACUUM) diario. Las corridas en rojo no son errores del pipeline: son checks que detectaron esos huecos, o corridas que no pudieron arrancar con la PC dormida.
+
+![Airflow](docs/img/airflow.jpg)
 
 ## Arquitectura
 
@@ -23,7 +44,7 @@ flowchart LR
     L --> M[gold/dq_results<br/>gold/dq_gaps]
     M --> I
     L -.check crítico falla.-> N[Alerta Discord/Slack]
-    K -->|diario 3:30| O[OPTIMIZE + VACUUM]
+    K -->|diario 14:30| O[OPTIMIZE + VACUUM]
 ```
 
 | Componente | Tecnología |
@@ -124,9 +145,9 @@ El DAG `ecobici_data_quality` corre en el minuto 5 de cada hora y evalúa 11 che
 | `dlq_messages` | advertencia | Mensajes en la dead letter queue en las últimas 24 h |
 
 - **Heartbeat del productor**: un latido por ciclo en `ecobici.heartbeat.v1`. El productor solo publica cambios, así que la falta de mensajes de estado no distingue "no hubo movimiento" (madrugada) de "el productor no corrió". El heartbeat sí lo distingue.
-- **Huecos registrados una sola vez**: cada hueco se guarda en `gold/dq_gaps` con un MERGE por `gap_start`. El check crítico solo mira las últimas 2 horas, así que un hueco no vuelve a alertar cada hora.
+- **Cada hueco alerta una sola vez**: los huecos se guardan en `gold/dq_gaps` con un MERGE por `gap_start`, y el check crítico solo evalúa los que no estaban registrados.
 - **Alertas**: si falla un check crítico, la tarea falla y el callback manda **un solo** mensaje con el detalle a Discord o Slack. Se configura con `ALERT_WEBHOOK_URL` en `.env`; si está vacío, la alerta queda en el log.
-- **Mantenimiento** (`ecobici_maintenance`, diario a las 3:30): OPTIMIZE compacta los archivos pequeños que deja el streaming y VACUUM borra los de más de 7 días. Las particiones que el streaming sigue escribiendo se excluyen para no provocar conflictos de concurrencia.
+- **Mantenimiento** (`ecobici_maintenance`, diario a las 14:30): OPTIMIZE compacta los archivos pequeños que deja el streaming y VACUUM borra los de más de 7 días. Las particiones que el streaming sigue escribiendo se excluyen para no provocar conflictos de concurrencia.
 
 ## Decisiones de diseño
 
@@ -150,15 +171,31 @@ El DAG `ecobici_data_quality` corre en el minuto 5 de cada hora y evalúa 11 che
 
 ## Pruebas
 
+40 pruebas que corren en cada `push` con GitHub Actions (badge arriba):
+
 ```bash
-cd producer && python -m pytest -q    # 12 pruebas: discovery, validación, DLQ, deduplicación
-cd spark && python -m pytest -q       # 19 pruebas: transformaciones y checks de calidad (requiere Java 17+)
-cd airflow && PYTHONPATH=dags:tests/stub python -m pytest -q   # DAGs cargan, formato de alertas
+cd producer && python -m pytest -q    # 12: discovery GBFS, validación, DLQ, deduplicación, heartbeat
+cd spark && python -m pytest -q       # 21: transformaciones y checks de calidad (requiere Java 17+)
+cd airflow && PYTHONPATH=dags:tests/stub python -m pytest -q   # 3: los DAGs cargan, formato de alertas
+cd dashboard && python -m pytest -q   # 4: renderiza con datos y sin datos, en UTC y en hora de CDMX
 ```
 
-Los checks de calidad también son funciones puras, y se prueban con escenarios reales: un hueco de 9 horas, estaciones sin reportar desde noviembre, Spark atorado. Los DAGs se probaron de punta a punta con `airflow dags test` usando un stub de Spark y un webhook local.
+- Las transformaciones de Spark y los checks de calidad son **funciones puras** (DataFrame → DataFrame / resultados), así que se prueban en batch con datos en memoria, sin Kafka ni Delta.
+- Los checks se prueban con escenarios reales: un hueco de 9 h, estaciones sin reportar desde noviembre, Spark atorado, heartbeats que llegan durante el propio check.
+- Cada bug encontrado en producción quedó cubierto con una prueba: estaciones con 0 bicis y 0 anclajes, el desfase de 6 h por zona horaria y las alertas repetidas.
+- Los DAGs se probaron de punta a punta con `airflow dags test`, usando un stub de Spark y un webhook local.
 
-Las transformaciones de Spark son funciones puras de DataFrame a DataFrame (`transforms.py`). Se prueban en batch con datos en memoria, sin Kafka ni Delta.
+## Retos y lo que aprendí
+
+**Un build "colgado" que no era de red.** El build de la imagen de Airflow se quedaba horas en `apt-get` y luego en un simple `mkdir`. Parecía un problema de mirrors, pero un `mkdir` no descarga nada. La causa: en una PC de 8 GB, Docker (WSL 2) solo tenía 3.5 GB y los contenedores ya usaban 2.76 GB, así que no había memoria para arrancar los contenedores temporales del build. Lo resolví asignando 5 GB + swap con `.wslconfig` y bajando la memoria de Spark, Redpanda y Airflow para que todo el stack quepa en ~4.5 GB.
+
+**Duplicados tras reiniciar el productor.** El productor solo publica cambios, pero recuerda en memoria qué estaciones ya vio. Al reiniciarse reenvía las 677. Silver se volvió idempotente con un `MERGE` insert-only por `(station_id, last_reported_ts)`, sin guardar estado en Spark.
+
+**"No hubo cambios" vs. "el productor no corrió".** Como el productor solo publica cambios, la falta de mensajes en la madrugada era ambigua. Agregué un heartbeat por ciclo, y con él la detección de huecos encontró cinco apagones reales de la PC, de 25 minutos a 16 horas.
+
+**Datos reales que los fixtures no tenían.** Estaciones con 0 bicis y 0 anclajes tiraban el dashboard (división entre cero), y la métrica de frescura salía 6 h desfasada porque el contenedor corre en UTC. Las dos cosas se corrigieron y quedaron con prueba.
+
+**Orquestar en una laptop.** El mantenimiento programado a las 3:30 nunca corría porque la PC dormía a esa hora, y cada hueco alertaba varias veces. Lo moví a las 14:30 e hice que cada hueco alerte una sola vez. La solución de fondo, que el stack corra 24/7, es la fase 4.
 
 ## Roadmap
 
