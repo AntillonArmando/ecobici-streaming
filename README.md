@@ -25,24 +25,81 @@ Airflow: the hourly data quality DAG and the daily maintenance DAG. The failed r
 ## Architecture
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 25, "rankSpacing": 45}}}%%
 flowchart LR
-    A[ECOBICI GBFS feed] -->|poll every 30 s| B[Python producer]
-    B --> C[(Redpanda<br/>status / information / dlq)]
-    C -->|Structured Streaming| D[bronze/events<br/>raw JSON]
-    D --> E[silver/station_status<br/>idempotent MERGE]
-    D --> F[silver/station_information<br/>SCD type 1]
-    E --> G[gold/station_current<br/>+ system_timeseries]
-    E --> H[gold/station_activity_15m<br/>windows + watermark]
-    F -.enriches.-> G
-    G & H --> I[Streamlit dashboard<br/>delta-rs]
-    B -.heartbeat.-> J[(heartbeat topic)]
-    K[Airflow 3.4] -->|hourly| L[Data quality checks<br/>Spark batch]
-    J & C & D & E & G --> L
-    L --> M[gold/dq_results<br/>gold/dq_gaps]
+    subgraph SRC[Source]
+        A[ECOBICI GBFS feed]
+    end
+
+    subgraph ING[Ingestion]
+        B[Python producer<br/>polls every 30 s]
+        C[(Redpanda / Kafka<br/>status, information, dlq)]
+        J[(heartbeat topic)]
+    end
+
+    subgraph LAKE[Delta Lake, written by Spark Structured Streaming]
+        D[bronze/events<br/>raw JSON]
+        F[silver/station_information<br/>SCD type 1]
+        E[silver/station_status<br/>idempotent MERGE]
+        G[gold/station_current<br/>gold/system_timeseries]
+        H[gold/station_activity_15m<br/>windows + watermark]
+        M[gold/dq_results<br/>gold/dq_gaps]
+    end
+
+    subgraph ORCH[Orchestration, Airflow 3.4]
+        L[Hourly data quality checks]
+        O[Daily OPTIMIZE + VACUUM]
+    end
+
+    subgraph OUT[Serving]
+        I[Streamlit dashboard]
+        N[Discord / Slack alert]
+    end
+
+    A --> B
+    B --> C
+    B -.-> J
+    C --> D
+    D --> F
+    D --> E
+    F -.-> G
+    E --> G
+    E --> H
+    G --> I
+    H --> I
+    J -.-> L
+    E -.-> L
+    L --> M
     M --> I
-    L -.critical failure.-> N[Discord / Slack alert]
-    K -->|daily| O[OPTIMIZE + VACUUM]
+    L -.->|critical failure| N
+    O -.-> LAKE
+
+    classDef source fill:#ffffff,stroke:#9ca3af,color:#111827
+    classDef ingest fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef bronze fill:#f6dcc6,stroke:#b4632d,color:#5a2d0c
+    classDef silver fill:#e2e8f0,stroke:#64748b,color:#1e293b
+    classDef gold fill:#fde68a,stroke:#b45309,color:#78350f
+    classDef orch fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+    classDef serve fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef alert fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+
+    class A source
+    class B,C,J ingest
+    class D bronze
+    class E,F silver
+    class G,H,M gold
+    class L,O orch
+    class I serve
+    class N alert
+
+    style SRC fill:#f9fafb,stroke:#d1d5db,color:#374151
+    style ING fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+    style LAKE fill:#fffbeb,stroke:#fcd34d,color:#78350f
+    style ORCH fill:#f5f3ff,stroke:#c4b5fd,color:#4c1d95
+    style OUT fill:#f0fdf4,stroke:#86efac,color:#14532d
 ```
+
+Blue is ingestion, bronze/silver/gold are the Delta Lake layers, purple is orchestration, green is the serving layer and red is alerting. Dashed lines are side flows (heartbeats, quality checks, maintenance).
 
 | Component | Technology |
 |---|---|
