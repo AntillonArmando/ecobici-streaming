@@ -272,3 +272,7 @@ Spark transformations and quality checks are written as pure functions over Data
 ## Data source
 
 ECOBICI public GBFS feed: `https://gbfs.mex.lyftbikes.com/gbfs/gbfs.json`, listed in the [official GBFS systems catalog](https://github.com/MobilityData/gbfs/blob/master/systems.csv).
+
+## License
+
+Code under the [MIT License](LICENSE). The ECOBICI data belongs to its publisher.
