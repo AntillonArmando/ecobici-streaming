@@ -147,6 +147,12 @@ docker compose logs -f producer --tail 20
 docker compose logs -f spark --tail 50
 ```
 
+Volume and latency (p50 / p95), computed from the Delta tables:
+
+```bash
+docker compose exec dashboard python metrics.py
+```
+
 Spark starts from the earliest Kafka offset, so on the first run it processes everything the producer has already collected and then continues in real time.
 
 ## Kafka topics
@@ -232,13 +238,13 @@ Processing
 
 ## Testing
 
-44 tests run on every push with GitHub Actions:
+46 tests run on every push with GitHub Actions:
 
 ```bash
 cd producer && python -m pytest -q                              # 16 tests: GBFS discovery, validation, DLQ, deduplication, delivery failures, heartbeat
 cd spark && python -m pytest -q                                 # 21 tests: transformations and quality checks (Java 17+)
 cd airflow && PYTHONPATH=dags:tests/stub python -m pytest -q    # 3 tests: DAG loading and alert formatting
-cd dashboard && python -m pytest -q                             # 4 tests: rendering with and without data, in UTC and Mexico City time
+cd dashboard && python -m pytest -q                             # 6 tests: metrics, rendering with and without data, in UTC and Mexico City time
 ```
 
 Spark transformations and quality checks are written as pure functions over DataFrames, so they are tested in batch with in-memory data, without Kafka or Delta. The quality checks are tested against scenarios that actually happened: a 9-hour gap, stations that stopped reporting weeks ago, a stalled Spark job, and a heartbeat arriving while the check itself was running. Every bug found while running the pipeline on real data has a regression test. The DAGs were also run end to end with `airflow dags test`, using a Spark stub and a local webhook.
