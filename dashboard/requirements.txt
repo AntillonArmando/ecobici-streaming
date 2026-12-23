@@ -1,5 +1,6 @@
 streamlit==1.40.2
 pydeck==0.9.1
 deltalake==0.22.3
+numpy==2.2.6
 pandas==2.2.3
 pyarrow==18.1.0

@@ -155,6 +155,23 @@ docker compose exec dashboard python metrics.py
 
 Spark starts from the earliest Kafka offset, so on the first run it processes everything the producer has already collected and then continues in real time.
 
+## Measured performance
+
+Output of [`dashboard/metrics.py`](dashboard/metrics.py) on December 22, 2026, over the first 70 hours of the project:
+
+| Metric | Value |
+|---|---|
+| Unique status events | 101,317 |
+| Volume while running | about 3,300 events per hour |
+| ECOBICI feed to producer, steady state | p50 20.4 s, p95 54.7 s |
+| Kafka to Spark micro-batch, steady state | p50 7.8 s, p95 37.6 s |
+| Time running | 30.6 of 70.2 hours (44%) |
+
+- The first latency includes how often ECOBICI refreshes its feed and the 30-second polling interval. The second runs until the bronze micro-batch starts (30-second trigger); it does not include writing silver and gold.
+- Steady state leaves out the backlog after an outage. For Kafka to Spark it covers 81,909 of 102,001 events. Counting everything, p50 is 8.1 s but p95 is 4,907 s (82 minutes).
+- That tail comes from three pauses. The longest, 12.7 hours, is data the producer collected before the Spark job existed. In the other two (1.4 and 4.1 hours) no micro-batch started.
+- The stack runs on a laptop, so it stops when the laptop does. That 44% is the main reason for moving it to the cloud in phase 4.
+
 ## Kafka topics
 
 | Topic | Key | Retention | Content |
