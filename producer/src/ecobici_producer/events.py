@@ -101,17 +101,31 @@ def heartbeat(
 
 
 class ChangeTracker:
-    """Remembers the latest last_reported per station to avoid sending duplicates."""
+    """Remembers the latest last_reported per station to avoid sending duplicates.
+
+    A change only counts as seen once Kafka confirms it. While a message is in
+    flight it is pending (not sent again); if delivery fails it is released, so
+    the next polling cycle retries with the station's latest state.
+    """
 
     def __init__(self) -> None:
-        self._seen: dict[str, int] = {}
+        self._delivered: dict[str, int] = {}
+        self._pending: dict[str, int] = {}
 
     def is_new(self, station_id: str, last_reported: int) -> bool:
-        prev = self._seen.get(station_id)
-        if prev is not None and last_reported <= prev:
-            return False
-        self._seen[station_id] = last_reported
-        return True
+        known = max(self._delivered.get(station_id, 0), self._pending.get(station_id, 0))
+        return last_reported > known
+
+    def mark_pending(self, station_id: str, last_reported: int) -> None:
+        self._pending[station_id] = last_reported
+
+    def resolve(self, station_id: str, last_reported: int, delivered: bool) -> None:
+        """Called with the delivery result of one message."""
+        if delivered:
+            self._delivered[station_id] = max(self._delivered.get(station_id, 0), last_reported)
+        # A newer change may already be in flight: only clear the pending mark of this one
+        if self._pending.get(station_id) == last_reported:
+            del self._pending[station_id]
 
     def __len__(self) -> int:
-        return len(self._seen)
+        return len(self._delivered)

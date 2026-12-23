@@ -46,6 +46,7 @@ def run(settings: Settings) -> None:
                          s.published, s.invalid)
 
             status = client.fetch("station_status")
+            sink.poll()  # apply delivery results before deciding what is new
             s = publish_station_status(
                 status, sink, tracker,
                 settings.topic_station_status, settings.topic_dlq,

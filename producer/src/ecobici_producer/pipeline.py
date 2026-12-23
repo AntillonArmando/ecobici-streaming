@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Protocol
 
 from .events import ChangeTracker, dlq_record, envelope, validate_information, validate_status
@@ -10,7 +12,8 @@ from .gbfs import FeedResponse
 
 
 class Sink(Protocol):
-    def send(self, topic: str, key: str | None, value: dict[str, Any]) -> None: ...
+    def send(self, topic: str, key: str | None, value: dict[str, Any],
+             on_result: Callable[[bool], None] | None = None) -> None: ...
 
 
 @dataclass
@@ -39,11 +42,14 @@ def publish_station_status(
             continue
 
         sid = str(station["station_id"])
-        if only_changes and not tracker.is_new(sid, int(station["last_reported"])):
+        last_reported = int(station["last_reported"])
+        if only_changes and not tracker.is_new(sid, last_reported):
             stats.skipped_unchanged += 1
             continue
 
-        sink.send(topic, sid, envelope("station_status", station, feed.last_updated))
+        tracker.mark_pending(sid, last_reported)
+        sink.send(topic, sid, envelope("station_status", station, feed.last_updated),
+                  on_result=partial(tracker.resolve, sid, last_reported))
         stats.published += 1
     return stats
 

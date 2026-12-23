@@ -19,11 +19,16 @@ def as_feed(name: str, raw: dict) -> FeedResponse:
 
 
 class FakeSink:
-    def __init__(self):
+    """delivery: True = confirmed, False = rejected, None = still in flight."""
+
+    def __init__(self, delivery: bool | None = True):
+        self.delivery = delivery
         self.messages: list[tuple[str, str | None, dict]] = []
 
-    def send(self, topic, key, value):
+    def send(self, topic, key, value, on_result=None):
         self.messages.append((topic, key, value))
+        if on_result is not None and self.delivery is not None:
+            on_result(self.delivery)
 
     def on(self, topic):
         return [m for m in self.messages if m[0] == topic]
@@ -87,6 +92,46 @@ def test_status_does_not_resend_unchanged():
     stats = publish_station_status(feed, sink, tracker, "status", "dlq")
     assert stats.published == 0
     assert stats.skipped_unchanged == 2
+
+
+def test_status_failed_delivery_is_retried_next_cycle():
+    """Regression: a change was marked as seen before Kafka confirmed it, so a failed delivery lost it."""
+    feed = as_feed("station_status", load("station_status.json"))
+    tracker = ChangeTracker()
+    publish_station_status(feed, FakeSink(delivery=False), tracker, "status", "dlq")
+    recovered = FakeSink()
+    stats = publish_station_status(feed, recovered, tracker, "status", "dlq")
+    assert stats.published == 2
+    assert [k for _, k, _ in recovered.on("status")] == ["1", "2"]
+
+
+def test_status_in_flight_is_not_sent_twice():
+    feed = as_feed("station_status", load("station_status.json"))
+    tracker, sink = ChangeTracker(), FakeSink(delivery=None)
+    publish_station_status(feed, sink, tracker, "status", "dlq")
+    stats = publish_station_status(feed, sink, tracker, "status", "dlq")
+    assert stats.published == 0 and stats.skipped_unchanged == 2
+
+
+def test_tracker_late_failure_does_not_undo_a_newer_change():
+    tracker = ChangeTracker()
+    tracker.mark_pending("1", 100)
+    tracker.mark_pending("1", 200)
+    tracker.resolve("1", 200, delivered=True)
+    tracker.resolve("1", 100, delivered=False)
+    assert not tracker.is_new("1", 200)
+    assert tracker.is_new("1", 201)
+
+
+def test_kafka_sink_reports_the_delivery_result():
+    """A real client with no broker: the message expires and the sink must report the failure."""
+    from ecobici_producer.kafka_sink import KafkaSink
+
+    sink = KafkaSink("127.0.0.1:1", delivery_timeout_ms=300)
+    results = []
+    sink.send("status", "1", {"a": 1}, on_result=results.append)
+    sink.flush(10)
+    assert results == [False] and sink.failed == 1
 
 
 def test_status_without_dedup_resends_everything():

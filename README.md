@@ -215,6 +215,7 @@ Ingestion
 
 - Events are keyed by `station_id`, so all events for a station land in the same partition and keep their order.
 - The producer compares `last_reported` with the last value it saw and only publishes changes. The feed returns every station on every request, so this removes most of the volume.
+- A change counts as seen only after Kafka confirms delivery. If delivery fails, the next cycle sends the station's latest state again, so an outage of the broker does not silently drop a change.
 - Idempotent producer (`enable.idempotence`, `acks=all`), and a dead-letter queue so bad records never stop the pipeline.
 - Feed URLs come from GBFS auto-discovery (versions 1.x, 2.x and 3.0) and are rediscovered on failure. The producer respects the feed's `ttl` and retries with exponential backoff.
 
@@ -231,10 +232,10 @@ Processing
 
 ## Testing
 
-40 tests run on every push with GitHub Actions:
+44 tests run on every push with GitHub Actions:
 
 ```bash
-cd producer && python -m pytest -q                              # 12 tests: GBFS discovery, validation, DLQ, deduplication, heartbeat
+cd producer && python -m pytest -q                              # 16 tests: GBFS discovery, validation, DLQ, deduplication, delivery failures, heartbeat
 cd spark && python -m pytest -q                                 # 21 tests: transformations and quality checks (Java 17+)
 cd airflow && PYTHONPATH=dags:tests/stub python -m pytest -q    # 3 tests: DAG loading and alert formatting
 cd dashboard && python -m pytest -q                             # 4 tests: rendering with and without data, in UTC and Mexico City time
