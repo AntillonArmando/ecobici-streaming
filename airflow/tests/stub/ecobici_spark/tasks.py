@@ -1,4 +1,4 @@
-"""Stub de ecobici_spark.tasks para probar los DAGs sin Spark."""
+"""Stub of ecobici_spark.tasks to test the DAGs without Spark."""
 import os
 
 

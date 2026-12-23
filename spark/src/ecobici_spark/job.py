@@ -1,6 +1,6 @@
-"""Job de streaming: Kafka -> bronze -> silver -> gold.
+"""Streaming job: Kafka -> bronze -> silver -> gold.
 
-Cinco queries en una sola aplicación Spark, encadenadas por tablas Delta:
+Five queries in a single Spark application, chained through Delta tables:
 
   kafka ──▶ bronze/events ──▶ silver/station_status ──┬──▶ gold/station_current (+ system_timeseries)
                           └─▶ silver/station_information   └──▶ gold/station_activity_15m
@@ -31,11 +31,11 @@ def build_spark(app_name: str = "ecobici-streaming") -> SparkSession:
         .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
         .config("spark.sql.session.timeZone", "UTC")
-        # Timestamps en formato estándar de Parquet (no INT96) para que otros
-        # lectores como delta-rs en el dashboard los lean sin conversiones
+        # Standard Parquet timestamps (not INT96) so other readers, such as
+        # delta-rs in the dashboard, can read them without conversions
         .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
         .config("spark.sql.shuffle.partitions", os.getenv("SHUFFLE_PARTITIONS", "4"))
-        # Estado de agregaciones en RocksDB: no vive en el heap de la JVM
+        # Aggregation state in RocksDB, outside the JVM heap
         .config("spark.sql.streaming.stateStore.providerClass",
                 "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
         .config("spark.jars.ivy", os.getenv("IVY_HOME", "/opt/ivy"))
@@ -50,13 +50,13 @@ def start(spark: SparkSession, s: Settings) -> None:
     p = s.paths
     sinks.bootstrap_tables(spark, p)
 
-    # 1) Kafka -> bronze (JSON crudo, append, exactly-once con el sink de Delta)
+    # 1) Kafka -> bronze (raw JSON, append, exactly-once through the Delta sink)
     kafka = (
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", s.kafka_bootstrap_servers)
         .option("subscribe", f"{s.topic_station_status},{s.topic_station_information}")
         .option("startingOffsets", "earliest")
-        .option("failOnDataLoss", "false")  # si la retención borró offsets, sigue
+        .option("failOnDataLoss", "false")  # keep going if retention deleted offsets
         .option("maxOffsetsPerTrigger", s.max_offsets_per_trigger)
         .load()
     )
@@ -71,7 +71,7 @@ def start(spark: SparkSession, s: Settings) -> None:
               .option("maxFilesPerTrigger", s.max_files_per_trigger)
               .load(p.bronze_events))
 
-    # 2) bronze -> silver/station_status (MERGE idempotente)
+    # 2) bronze -> silver/station_status (idempotent MERGE)
     (transforms.bronze_to_silver_status(bronze, s.topic_station_status).writeStream
         .queryName("silver_station_status")
         .foreachBatch(sinks.upsert_silver_status(p))
@@ -99,14 +99,14 @@ def start(spark: SparkSession, s: Settings) -> None:
         .trigger(processingTime=s.trigger_gold)
         .start())
 
-    # 5) silver -> gold/station_activity_15m (ventanas con watermark, append)
+    # 5) silver -> gold/station_activity_15m (windows with watermark, append)
     (transforms.station_activity(silver, s.activity_window, s.watermark_delay).writeStream
         .queryName("gold_station_activity_15m").format("delta").outputMode("append")
         .option("checkpointLocation", p.checkpoint("gold_station_activity_15m"))
         .trigger(processingTime=s.trigger_gold)
         .start(p.gold_activity_15m))
 
-    log.info("Queries activas: %s", [q.name for q in spark.streams.active])
+    log.info("Active queries: %s", [q.name for q in spark.streams.active])
 
 
 def main() -> None:
@@ -115,7 +115,7 @@ def main() -> None:
     settings = Settings.from_env()
     spark = build_spark()
     start(spark, settings)
-    # Si cualquier query falla, el proceso termina y Docker lo reinicia desde el checkpoint
+    # If any query fails the process exits and Docker restarts it from the checkpoint
     spark.streams.awaitAnyTermination()
 
 

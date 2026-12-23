@@ -1,7 +1,7 @@
-"""Transformaciones puras (DataFrame -> DataFrame).
+"""Pure transformations (DataFrame -> DataFrame).
 
-No tocan Kafka ni Delta, así que se prueban en batch con datos en memoria.
-Sirven igual para un DataFrame batch que para uno de streaming.
+They do not touch Kafka or Delta, so they are tested in batch with in-memory data.
+They work the same on batch and streaming DataFrames.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from . import schemas
 
 
 def _flag(col: Column) -> Column:
-    """'1'/'true' -> 1, '0'/'false' -> 0, cualquier otra cosa -> null."""
+    """'1'/'true' -> 1, '0'/'false' -> 0, anything else -> null."""
     v = F.lower(F.trim(col))
     return (F.when(v.isin("1", "true"), F.lit(1))
              .when(v.isin("0", "false"), F.lit(0))
@@ -23,7 +23,7 @@ def _flag(col: Column) -> Column:
 # --- bronze ------------------------------------------------------------------
 
 def kafka_to_bronze(df: DataFrame) -> DataFrame:
-    """Columnas crudas de Kafka. Bronze guarda el JSON tal cual llegó."""
+    """Raw Kafka columns. Bronze keeps the JSON exactly as it arrived."""
     return df.select(
         F.col("topic"),
         F.col("partition").cast("int"),
@@ -60,7 +60,7 @@ def bronze_to_silver_status(bronze: DataFrame, topic: str) -> DataFrame:
         F.col("e.event_id").alias("event_id"),
         F.to_date(last_reported_ts).alias("event_date"),
     )
-    # JSON corrupto o sin llaves -> fuera (el productor ya manda inválidos a la DLQ)
+    # Corrupt JSON or missing keys -> dropped (the producer already sends invalid records to the DLQ)
     return out.where(
         F.col("station_id").isNotNull()
         & F.col("last_reported_ts").isNotNull()
@@ -87,7 +87,7 @@ def bronze_to_silver_information(bronze: DataFrame, topic: str) -> DataFrame:
 
 
 def latest_per_key(df: DataFrame, key: str, order_col: str) -> DataFrame:
-    """Una fila por llave: la más reciente según order_col (solo batch / foreachBatch)."""
+    """One row per key: the latest by order_col (batch / foreachBatch only)."""
     w = Window.partitionBy(key).orderBy(F.col(order_col).desc())
     return df.withColumn("_rn", F.row_number().over(w)).where("_rn = 1").drop("_rn")
 
@@ -95,7 +95,7 @@ def latest_per_key(df: DataFrame, key: str, order_col: str) -> DataFrame:
 # --- gold --------------------------------------------------------------------
 
 def to_current_state(latest_status: DataFrame, information: DataFrame) -> DataFrame:
-    """Último estado por estación enriquecido con nombre, coordenadas y capacidad."""
+    """Latest state per station, enriched with name, coordinates and capacity."""
     info = information.select("station_id", "name", "lat", "lon", "capacity")
     return (
         latest_status.join(F.broadcast(info), "station_id", "left")
@@ -109,10 +109,10 @@ def to_current_state(latest_status: DataFrame, information: DataFrame) -> DataFr
 
 
 def system_snapshot(current: DataFrame) -> DataFrame:
-    """KPIs de todo el sistema a partir del estado actual de cada estación.
+    """System-wide KPIs from the current state of every station.
 
-    as_of_ts es el evento más reciente (tiempo del evento, no del proceso), así
-    que al reprocesar historia la serie conserva las horas reales.
+    as_of_ts is the latest event (event time, not processing time), so the
+    series keeps the real times when history is reprocessed.
     """
     active = (F.col("is_installed") == 1) & (F.col("is_renting") == 1)
     return current.agg(
@@ -131,10 +131,10 @@ def system_snapshot(current: DataFrame) -> DataFrame:
 
 
 def station_activity(silver_status: DataFrame, window: str, watermark: str | None) -> DataFrame:
-    """Actividad por estación en ventanas fijas de tiempo de evento.
+    """Activity per station in fixed event-time windows.
 
-    Con watermark los eventos más viejos que el retraso permitido no entran a la
-    ventana; silver los conserva y se pueden recalcular en batch (fase 3).
+    With a watermark, events older than the allowed delay do not enter the window;
+    silver keeps them, so the window can be recomputed in batch.
     """
     src = silver_status.withWatermark("last_reported_ts", watermark) if watermark else silver_status
     return (

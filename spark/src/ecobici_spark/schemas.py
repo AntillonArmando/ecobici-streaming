@@ -1,4 +1,4 @@
-"""Esquemas explícitos. Nunca inferimos esquema en streaming."""
+"""Explicit schemas. Streaming never infers a schema."""
 
 from pyspark.sql.types import (
     DateType,
@@ -11,8 +11,8 @@ from pyspark.sql.types import (
     TimestampType,
 )
 
-# Las banderas is_* y los IDs se leen como string: GBFS 1.0 usa 0/1 pero otras
-# versiones usan true/false, y el casting a int de "true" daría null en silencio.
+# The is_* flags and IDs are read as strings: GBFS 1.0 uses 0/1 but other versions
+# use true/false, and casting "true" to int would silently return null.
 STATUS_PAYLOAD = StructType([
     StructField("station_id", StringType()),
     StructField("num_bikes_available", IntegerType()),
@@ -53,7 +53,7 @@ def envelope(payload: StructType) -> StructType:
 STATUS_EVENT = envelope(STATUS_PAYLOAD)
 INFO_EVENT = envelope(INFO_PAYLOAD)
 
-# --- Esquemas de las tablas (se crean vacías al arrancar) -------------------
+# --- Table schemas (created empty on startup) --------------------------------
 
 BRONZE_EVENTS = StructType([
     StructField("topic", StringType()),

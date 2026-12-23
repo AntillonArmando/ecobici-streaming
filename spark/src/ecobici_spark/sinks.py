@@ -1,4 +1,4 @@
-"""Escrituras a Delta: creación de tablas y funciones foreachBatch con MERGE."""
+"""Delta writes: table creation and foreachBatch functions with MERGE."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 def ensure_table(spark: SparkSession, path: str, schema: StructType,
                  partition_by: list[str] | None = None) -> None:
-    """Crea la tabla vacía si no existe, para que los readStream no fallen al arrancar."""
+    """Create the table empty if it does not exist, so readStream does not fail on startup."""
     builder = DeltaTable.createIfNotExists(spark).location(path).addColumns(schema)
     if partition_by:
         builder = builder.partitionedBy(*partition_by)
@@ -34,10 +34,10 @@ def bootstrap_tables(spark: SparkSession, p: Paths) -> None:
 
 
 def upsert_silver_status(p: Paths):
-    """MERGE insert-only por (station_id, last_reported_ts).
+    """Insert-only MERGE on (station_id, last_reported_ts).
 
-    Hace a silver idempotente: si el productor se reinicia y reenvía las 677
-    estaciones, o si Spark reprocesa un micro-batch, no se duplican filas.
+    Makes silver idempotent: if the producer restarts and resends all 677
+    stations, or Spark reprocesses a micro-batch, no rows are duplicated.
     """
     def _fn(batch: DataFrame, batch_id: int) -> None:
         batch = batch.dropDuplicates(["station_id", "last_reported_ts"]).persist()
@@ -50,7 +50,7 @@ def upsert_silver_status(p: Paths):
         dates = [r.event_date for r in batch.select("event_date").distinct().collect()]
         if not dates:
             return
-        # Filtro explícito por partición: Delta solo lee las fechas del batch
+        # Explicit partition filter: Delta only reads the dates in the batch
         date_list = ", ".join(f"DATE'{d.isoformat()}'" for d in dates)
         (
             DeltaTable.forPath(batch.sparkSession, p.silver_status).alias("t")
@@ -63,12 +63,12 @@ def upsert_silver_status(p: Paths):
             .whenNotMatchedInsertAll()
             .execute()
         )
-        log.info("silver_status batch %d: fechas %s", batch_id, dates)
+        log.info("silver_status batch %d: dates %s", batch_id, dates)
     return _fn
 
 
 def upsert_silver_information(p: Paths):
-    """SCD tipo 1: una fila por estación con su versión más reciente."""
+    """SCD type 1: one row per station with its latest version."""
     def _fn(batch: DataFrame, batch_id: int) -> None:
         latest = transforms.latest_per_key(batch, "station_id", "feed_last_updated_ts")
         (
@@ -82,7 +82,7 @@ def upsert_silver_information(p: Paths):
 
 
 def update_gold_current(p: Paths):
-    """Actualiza el estado actual por estación y agrega un snapshot del sistema."""
+    """Update the current state per station and append a system snapshot."""
     def _fn(batch: DataFrame, batch_id: int) -> None:
         spark = batch.sparkSession
         if batch.isEmpty():
@@ -93,12 +93,12 @@ def update_gold_current(p: Paths):
         (
             DeltaTable.forPath(spark, p.gold_current).alias("t")
             .merge(current.alias("s"), "t.station_id = s.station_id")
-            # Solo avanza: un evento atrasado no pisa un estado más nuevo
+            # Only moves forward: a late event never overwrites a newer state
             .whenMatchedUpdateAll(condition="s.last_reported_ts > t.last_reported_ts")
             .whenNotMatchedInsertAll()
             .execute()
         )
-        # Rellena nombre/coordenadas de estaciones que llegaron antes que su catálogo
+        # Fill in name/coordinates for stations that arrived before their catalog entry
         (
             DeltaTable.forPath(spark, p.gold_current).alias("t")
             .merge(info.alias("i"), "t.station_id = i.station_id AND t.name IS NULL")
@@ -108,7 +108,7 @@ def update_gold_current(p: Paths):
         )
         snap = transforms.system_snapshot(spark.read.format("delta").load(p.gold_current))
         (snap.write.format("delta").mode("append")
-             # Idempotente: si Spark reintenta este batch, Delta ignora la escritura repetida
+             # Idempotent: if Spark retries this batch, Delta ignores the repeated write
              .option("txnAppId", "gold_system_ts").option("txnVersion", batch_id)
              .save(p.gold_system_ts))
     return _fn

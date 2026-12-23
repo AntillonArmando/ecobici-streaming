@@ -1,4 +1,4 @@
-"""Puntos de entrada batch que llama Airflow. Cada uno abre y cierra su sesión de Spark."""
+"""Batch entry points called by Airflow. Each one opens and closes its own Spark session."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 
 @contextmanager
 def _spark(app: str):
-    # Los batch corren dentro del worker de Airflow: menos memoria que el streaming
+    # Batch jobs run inside the Airflow worker: less memory than the stream
     os.environ.setdefault("SPARK_DRIVER_MEMORY", "1g")
     from .job import build_spark
 

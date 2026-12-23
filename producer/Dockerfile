@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src/ ./src/
 
-# Usuario sin privilegios
+# Unprivileged user
 RUN useradd --create-home --uid 10001 app
 USER app
 

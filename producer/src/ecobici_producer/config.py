@@ -7,7 +7,7 @@ from dataclasses import dataclass
 def _bool(value: str | None, default: bool) -> bool:
     if value is None:
         return default
-    return value.strip().lower() in {"1", "true", "yes", "y", "si", "sí"}
+    return value.strip().lower() in {"1", "true", "yes", "y"}
 
 
 @dataclass(frozen=True)

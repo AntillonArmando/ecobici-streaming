@@ -1,7 +1,7 @@
-"""Checks de calidad de datos cada hora.
+"""Hourly data quality checks.
 
-Los resultados se guardan en gold/dq_results (los ve el dashboard). Si falla un
-check crítico, la tarea falla y se manda una alerta con el detalle.
+Results are stored in gold/dq_results (shown in the dashboard). If a critical
+check fails, the task fails and an alert is sent with the details.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ TZ = pendulum.timezone("America/Mexico_City")
 
 @dag(
     dag_id="ecobici_data_quality",
-    schedule="5 * * * *",  # minuto 5 de cada hora
+    schedule="5 * * * *",  # minute 5 of every hour
     start_date=pendulum.datetime(2026, 12, 20, tz=TZ),
     catchup=False,
     max_active_runs=1,
@@ -33,16 +33,16 @@ def ecobici_data_quality():
 
     @task
     def run_checks() -> dict:
-        # Import dentro de la tarea: el dag-processor no carga Spark al parsear el DAG
+        # Imported inside the task so the dag-processor does not load Spark when parsing the DAG
         from ecobici_spark.tasks import data_quality
 
         return data_quality()
 
-    @task(retries=0)  # un check que falla no se arregla reintentando
+    @task(retries=0)  # retrying does not fix a failed check
     def evaluate(summary: dict) -> dict:
-        print(f"{summary['passed']}/{summary['total']} checks pasaron")
+        print(f"{summary['passed']}/{summary['total']} checks passed")
         for w in summary["warnings"]:
-            print(f"ADVERTENCIA {w['check_name']}: observado={w['observed']} umbral={w['threshold']}")
+            print(f"WARNING {w['check_name']}: observed={w['observed']} threshold={w['threshold']}")
         if summary["critical_failed"]:
             raise AirflowFailException(format_dq_alert(summary))
         return summary

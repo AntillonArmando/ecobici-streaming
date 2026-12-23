@@ -1,4 +1,4 @@
-"""Cliente GBFS: auto-discovery y descarga de feeds."""
+"""GBFS client: auto-discovery and feed download."""
 
 from __future__ import annotations
 
@@ -41,28 +41,28 @@ def _session() -> requests.Session:
 
 
 def resolve_feeds(discovery: dict[str, Any], language: str) -> dict[str, str]:
-    """Devuelve {nombre_feed: url} a partir del gbfs.json.
+    """Return {feed_name: url} from gbfs.json.
 
-    GBFS 1.x/2.x agrupa los feeds por idioma (data.<lang>.feeds); GBFS 3.0
-    los pone directo en data.feeds. Si el idioma pedido no existe, usa el primero.
+    GBFS 1.x/2.x groups feeds by language (data.<lang>.feeds); GBFS 3.0 puts
+    them directly in data.feeds. Falls back to the first language available.
     """
     data = discovery.get("data")
     if not isinstance(data, dict):
-        raise GBFSError("gbfs.json sin objeto 'data'")
+        raise GBFSError("gbfs.json has no 'data' object")
 
     if "feeds" in data:  # GBFS 3.0
         feeds = data["feeds"]
     else:
         if not data:
-            raise GBFSError("gbfs.json sin idiomas")
+            raise GBFSError("gbfs.json has no languages")
         lang = language if language in data else next(iter(data))
         if lang != language:
-            log.warning("Idioma %r no disponible; usando %r", language, lang)
+            log.warning("Language %r not available; using %r", language, lang)
         feeds = data[lang].get("feeds", [])
 
     resolved = {f["name"]: f["url"] for f in feeds if "name" in f and "url" in f}
     if not resolved:
-        raise GBFSError("gbfs.json no lista ningún feed")
+        raise GBFSError("gbfs.json lists no feeds")
     return resolved
 
 
@@ -81,7 +81,7 @@ class GBFSClient:
 
     def discover(self) -> dict[str, str]:
         self._feeds = resolve_feeds(self._get_json(self.discovery_url), self.language)
-        log.info("Feeds descubiertos: %s", ", ".join(sorted(self._feeds)))
+        log.info("Discovered feeds: %s", ", ".join(sorted(self._feeds)))
         return self._feeds
 
     def reset(self) -> None:
@@ -92,7 +92,7 @@ class GBFSClient:
             self.discover()
         url = self._feeds.get(name)
         if url is None:
-            raise GBFSError(f"El sistema no publica el feed {name!r}")
+            raise GBFSError(f"The system does not publish the feed {name!r}")
         payload = self._get_json(url)
         return FeedResponse(
             name=name,

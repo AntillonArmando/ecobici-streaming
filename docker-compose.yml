@@ -17,8 +17,8 @@ services:
       - --advertise-rpc-addr=redpanda:33145
       - --default-log-level=warn
     ports:
-      - "19092:19092"   # Kafka API (desde tu host)
-      - "18081:18081"   # Schema Registry (fase 2)
+      - "19092:19092"   # Kafka API (from your host)
+      - "18081:18081"   # Schema Registry
       - "19644:9644"    # Admin API
     volumes:
       - redpanda-data:/var/lib/redpanda/data
@@ -29,7 +29,7 @@ services:
       retries: 10
       start_period: 15s
 
-  # Crea los topics una sola vez y termina.
+  # Creates the topics once and exits.
   redpanda-init:
     image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
     container_name: redpanda-init
@@ -76,7 +76,7 @@ services:
         condition: service_completed_successfully
     environment:
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
-      SPARK_DRIVER_MEMORY: 1g   # suficiente para ~700 estaciones; súbelo si tienes RAM de sobra
+      SPARK_DRIVER_MEMORY: 1g   # enough for ~700 stations; raise it if you have RAM to spare
       TRIGGER_BRONZE: 30 seconds
       TRIGGER_SILVER: 30 seconds
       TRIGGER_GOLD: 1 minute
@@ -84,7 +84,7 @@ services:
     volumes:
       - lake-data:/data
     ports:
-      - "4040:4040"   # Spark UI (pestaña Structured Streaming)
+      - "4040:4040"   # Spark UI (Structured Streaming tab)
     restart: unless-stopped
 
   dashboard:
@@ -93,7 +93,7 @@ services:
     depends_on:
       - spark
     volumes:
-      - lake-data:/data:ro   # solo lectura: el dashboard nunca escribe en el lake
+      - lake-data:/data:ro   # read-only: the dashboard never writes to the lake
     ports:
       - "8501:8501"
     restart: unless-stopped
@@ -104,8 +104,8 @@ services:
       dockerfile: airflow/Dockerfile
     container_name: ecobici-airflow
     command: standalone
-    # Mismo UID que Spark: así puede compactar y limpiar archivos del lake.
-    # La imagen oficial de Airflow soporta cualquier UID con grupo 0.
+    # Same UID as Spark, so it can compact and clean up lake files.
+    # The official Airflow image supports any UID with group 0.
     user: "10001:0"
     depends_on:
       redpanda-init:
@@ -115,12 +115,12 @@ services:
     environment:
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
-      # Pensado para una laptop de 8 GB: una sola tarea a la vez (cada una abre
-      # su propia JVM de Spark) y un solo proceso parseando DAGs
+      # Tuned for an 8 GB laptop: one task at a time (each one starts its own
+      # Spark JVM) and a single DAG parsing process
       AIRFLOW__CORE__PARALLELISM: "1"
       AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
       AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Mexico_City
-      # Solo para desarrollo local: entra a la UI sin usuario ni contraseña
+      # Local development only: opens the UI without a login
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/db/airflow.db
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
@@ -129,10 +129,10 @@ services:
     volumes:
       - lake-data:/data
       - airflow-db:/opt/airflow/db
-      - ./airflow/dags:/opt/airflow/dags:ro   # editas un DAG y Airflow lo recarga solo
-      - ./spark/src:/opt/ecobici/src:ro       # checks y mantenimiento sin reconstruir la imagen
+      - ./airflow/dags:/opt/airflow/dags:ro   # Airflow reloads edited DAGs
+      - ./spark/src:/opt/ecobici/src:ro       # update checks and maintenance without rebuilding
     ports:
-      - "8090:8080"   # UI de Airflow (8080 ya es de Redpanda Console)
+      - "8090:8080"   # Airflow UI (8080 is taken by Redpanda Console)
     restart: unless-stopped
 
 volumes:

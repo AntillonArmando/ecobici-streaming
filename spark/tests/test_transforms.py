@@ -41,7 +41,7 @@ def info_event(sid, name, lat, lon, cap, feed_ts):
 
 
 def bronze(spark, rows):
-    """rows: lista de (topic, value_json)."""
+    """rows: list of (topic, value_json)."""
     ts = datetime.fromtimestamp(T0, tz=timezone.utc)
     data = [(t, 0, i, ts, None, v) for i, (t, v) in enumerate(rows)]
     kafka = spark.createDataFrame(
@@ -52,7 +52,7 @@ def bronze(spark, rows):
 
 # --- bronze ------------------------------------------------------------------
 
-def test_bronze_conserva_json_crudo_y_particion(spark):
+def test_bronze_keeps_raw_json_and_partition(spark):
     df = bronze(spark, [(STATUS, status_event("1", 5, 10, T0))]).collect()[0]
     assert json.loads(df.value)["payload"]["station_id"] == "1"
     assert df.ingest_date == date(2026, 12, 20)
@@ -60,7 +60,7 @@ def test_bronze_conserva_json_crudo_y_particion(spark):
 
 # --- silver status -----------------------------------------------------------
 
-def test_silver_status_parsea_y_calcula_lag(spark):
+def test_silver_status_parses_and_computes_lag(spark):
     out = transforms.bronze_to_silver_status(
         bronze(spark, [(STATUS, status_event("1", 5, 10, T0))]), STATUS
     ).collect()
@@ -73,16 +73,16 @@ def test_silver_status_parsea_y_calcula_lag(spark):
     assert (r.is_installed, r.is_renting, r.is_returning) == (1, 1, 1)
 
 
-def test_silver_status_acepta_banderas_booleanas(spark):
+def test_silver_status_accepts_boolean_flags(spark):
     ev = status_event("2", 1, 1, T0, is_installed=True, is_renting=False, is_returning="1")
     r = transforms.bronze_to_silver_status(bronze(spark, [(STATUS, ev)]), STATUS).collect()[0]
     assert (r.is_installed, r.is_renting, r.is_returning) == (1, 0, 1)
 
 
-def test_silver_status_descarta_json_roto_y_otro_topic(spark):
+def test_silver_status_drops_broken_json_and_other_topics(spark):
     rows = [
-        (STATUS, "{esto no es json"),
-        (STATUS, json.dumps({"payload": {"num_bikes_available": 3}})),  # sin station_id
+        (STATUS, "{this is not json"),
+        (STATUS, json.dumps({"payload": {"num_bikes_available": 3}})),  # no station_id
         (INFO, info_event("9", "x", 19.4, -99.1, 10, T0)),
         (STATUS, status_event("3", 2, 8, T0)),
     ]
@@ -90,7 +90,7 @@ def test_silver_status_descarta_json_roto_y_otro_topic(spark):
     assert [r.station_id for r in out] == ["3"]
 
 
-def test_station_id_numerico_se_lee_como_string(spark):
+def test_numeric_station_id_is_read_as_string(spark):
     ev = json.loads(status_event("x", 1, 1, T0))
     ev["payload"]["station_id"] = 42
     r = transforms.bronze_to_silver_status(bronze(spark, [(STATUS, json.dumps(ev))]), STATUS).collect()
@@ -99,16 +99,16 @@ def test_station_id_numerico_se_lee_como_string(spark):
 
 # --- silver information -------------------------------------------------------
 
-def test_silver_information_y_latest_per_key(spark):
+def test_silver_information_and_latest_per_key(spark):
     rows = [
-        (INFO, info_event("1", "Viejo nombre", 19.43, -99.16, 20, T0)),
-        (INFO, info_event("1", "Nuevo nombre", 19.43, -99.16, 22, T0 + 3600)),
-        (INFO, info_event("2", "Otra", 19.40, -99.17, 15, T0)),
+        (INFO, info_event("1", "Old name", 19.43, -99.16, 20, T0)),
+        (INFO, info_event("1", "New name", 19.43, -99.16, 22, T0 + 3600)),
+        (INFO, info_event("2", "Other", 19.40, -99.17, 15, T0)),
     ]
     info = transforms.bronze_to_silver_information(bronze(spark, rows), INFO)
     latest = {r.station_id: r for r in transforms.latest_per_key(info, "station_id",
                                                                   "feed_last_updated_ts").collect()}
-    assert latest["1"].name == "Nuevo nombre" and latest["1"].capacity == 22
+    assert latest["1"].name == "New name" and latest["1"].capacity == 22
     assert len(latest) == 2
 
 
@@ -118,21 +118,21 @@ def _silver(spark, events):
     return transforms.bronze_to_silver_status(bronze(spark, [(STATUS, e) for e in events]), STATUS)
 
 
-def test_current_state_y_snapshot(spark):
+def test_current_state_and_snapshot(spark):
     status = _silver(spark, [
         status_event("1", 5, 10, T0),
-        status_event("1", 0, 15, T0 + 60),   # más reciente: vacía
-        status_event("2", 7, 0, T0 + 30),    # llena
-        status_event("3", 3, 3, T0 + 10, is_renting=0),  # inactiva
+        status_event("1", 0, 15, T0 + 60),   # latest: empty
+        status_event("2", 7, 0, T0 + 30),    # full
+        status_event("3", 3, 3, T0 + 10, is_renting=0),  # inactive
     ])
     info = transforms.bronze_to_silver_information(
-        bronze(spark, [(INFO, info_event("1", "Uno", 19.4, -99.1, 15, T0))]), INFO)
+        bronze(spark, [(INFO, info_event("1", "One", 19.4, -99.1, 15, T0))]), INFO)
     latest = transforms.latest_per_key(status, "station_id", "last_reported_ts")
     current = transforms.to_current_state(latest, info)
 
     rows = {r.station_id: r for r in current.collect()}
-    assert rows["1"].num_bikes_available == 0 and rows["1"].name == "Uno"
-    assert rows["2"].name is None  # sin catálogo todavía: left join
+    assert rows["1"].num_bikes_available == 0 and rows["1"].name == "One"
+    assert rows["2"].name is None  # no catalog entry yet: left join
 
     snap = transforms.system_snapshot(current).collect()[0]
     assert snap.stations_total == 3
@@ -143,12 +143,12 @@ def test_current_state_y_snapshot(spark):
     assert snap.as_of_ts == datetime(2026, 12, 20, 5, 1, 0)
 
 
-def test_activity_por_ventana_de_15_min(spark):
+def test_activity_per_15_min_window(spark):
     status = _silver(spark, [
         status_event("1", 5, 10, T0),
         status_event("1", 2, 13, T0 + 300),
         status_event("1", 8, 7, T0 + 600),
-        status_event("1", 8, 7, T0 + 900),   # ya cae en la siguiente ventana
+        status_event("1", 8, 7, T0 + 900),   # falls in the next window
         status_event("2", 1, 1, T0 + 100),
     ])
     out = transforms.station_activity(status, "15 minutes", None).orderBy("station_id", "window_start")
@@ -161,8 +161,8 @@ def test_activity_por_ventana_de_15_min(spark):
     ]
 
 
-def test_activity_con_watermark_es_valido_en_streaming(spark, tmp_path):
-    """La consulta con watermark debe poder correr como stream en modo append."""
+def test_activity_with_watermark_is_valid_in_streaming(spark, tmp_path):
+    """The query with a watermark must be able to run as a stream in append mode."""
     src = tmp_path / "in"
     src.mkdir()
     status = _silver(spark, [status_event("1", 5, 10, T0), status_event("1", 6, 9, T0 + 3 * 3600)])
@@ -172,6 +172,6 @@ def test_activity_con_watermark_es_valido_en_streaming(spark, tmp_path):
          .format("memory").queryName("act").outputMode("append")
          .option("checkpointLocation", str(tmp_path / "chk")).trigger(availableNow=True).start())
     q.awaitTermination()
-    # Primer micro-batch fija el watermark; la ventana de las 05:00 ya cerró y sale.
+    # The first micro-batch sets the watermark; the 05:00 window has closed and is emitted.
     got = spark.sql("select station_id, n_updates from act").collect()
     assert all(r.station_id == "1" for r in got)

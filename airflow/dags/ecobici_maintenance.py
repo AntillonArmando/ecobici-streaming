@@ -1,7 +1,7 @@
-"""Mantenimiento diario del lake: OPTIMIZE (compacta archivos pequeños) y VACUUM.
+"""Daily lake maintenance: OPTIMIZE (compacts small files) and VACUUM.
 
-Corre a las 14:30: si la PC está dormida en la madrugada, una corrida a las
-3:30 nunca llega a arrancar. En la nube (fase 4) se puede volver a la madrugada.
+Runs at 14:30: on a laptop that sleeps at night, a 3:30 am run would never
+start. In the cloud (phase 4) it can move back to off-peak hours.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ TZ = pendulum.timezone("America/Mexico_City")
 
 @dag(
     dag_id="ecobici_maintenance",
-    schedule="30 14 * * *",  # 2:30 pm hora de CDMX
+    schedule="30 14 * * *",  # 2:30 pm Mexico City time
     start_date=pendulum.datetime(2026, 12, 20, tz=TZ),
     catchup=False,
     max_active_runs=1,
@@ -37,7 +37,7 @@ def ecobici_maintenance():
         result = run()
         for table, b in result["before"].items():
             a = result["after"].get(table, {})
-            print(f"{table}: {b['files']} → {a.get('files')} archivos ({b['mb']} MB)")
+            print(f"{table}: {b['files']} → {a.get('files')} files ({b['mb']} MB)")
         return result
 
     @task

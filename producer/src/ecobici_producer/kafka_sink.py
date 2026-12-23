@@ -1,4 +1,4 @@
-"""Envoltura delgada sobre confluent_kafka.Producer."""
+"""Thin wrapper around confluent_kafka.Producer."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ class KafkaSink:
             {
                 "bootstrap.servers": bootstrap_servers,
                 "client.id": client_id,
-                # Entrega exactly-once por partición desde el productor
+                # No duplicates or reordering per partition when the client retries
                 "enable.idempotence": True,
                 "acks": "all",
                 "compression.type": "lz4",
@@ -32,7 +32,7 @@ class KafkaSink:
     def _on_delivery(self, err: KafkaError | None, msg: Message) -> None:
         if err is not None:
             self.failed += 1
-            log.error("Fallo al entregar a %s: %s", msg.topic(), err)
+            log.error("Delivery to %s failed: %s", msg.topic(), err)
         else:
             self.delivered += 1
 
@@ -48,7 +48,7 @@ class KafkaSink:
                 )
                 break
             except BufferError:
-                # Cola local llena: deja salir mensajes y reintenta
+                # Local queue is full: let messages drain and try again
                 self._producer.poll(0.5)
         self._producer.poll(0)
 

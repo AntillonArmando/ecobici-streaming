@@ -1,7 +1,7 @@
-"""Checks de calidad de datos.
+"""Data quality checks.
 
-Las funciones de evaluación son puras (reciben DataFrames ya cargados), así que
-se prueban sin Kafka ni Delta. `run_quality` es la parte que lee y escribe.
+The evaluation functions are pure (they receive loaded DataFrames), so they are
+tested without Kafka or Delta. `run_quality` does the reading and writing.
 """
 
 from __future__ import annotations
@@ -57,13 +57,13 @@ DQ_GAPS = StructType([
 
 @dataclass(frozen=True)
 class Thresholds:
-    producer_silence_s: float = 180       # sin heartbeat por más de 3 min = productor caído
-    max_gap_s: float = 300                # hueco de ingesta: más de 5 min entre heartbeats
-    gap_lookback_h: float = 2             # y solo huecos que terminaron hace poco
-    error_ratio: float = 0.2              # >20% de ciclos con error en la última hora
-    source_age_s: float = 300             # el feed de ECOBICI no se actualiza hace 5 min
-    lake_lag_s: float = 600               # Kafka va 10 min adelante de bronze = Spark atorado
-    stale_station_h: float = 24           # estación activa sin reportar en 24 h
+    producer_silence_s: float = 180       # no heartbeat for more than 3 min = producer down
+    max_gap_s: float = 300                # ingestion gap: more than 5 min between heartbeats
+    gap_lookback_h: float = 2             # and only gaps that ended recently
+    error_ratio: float = 0.2              # >20% of cycles failed in the last hour
+    source_age_s: float = 300             # the ECOBICI feed has not updated in 5 min
+    lake_lag_s: float = 600               # Kafka is 10 min ahead of bronze = Spark is stuck
+    stale_station_h: float = 24           # active station that has not reported in 24 h
     stale_stations_max: float = 10
     capacity_tolerance: int = 2
 
@@ -89,7 +89,7 @@ def parse_heartbeats(kafka_df: DataFrame) -> DataFrame:
 
 
 def find_gaps(heartbeats: DataFrame, max_gap_s: float) -> DataFrame:
-    """Huecos entre heartbeats consecutivos mayores a max_gap_s."""
+    """Gaps between consecutive heartbeats longer than max_gap_s."""
     w = Window.orderBy("ts")
     return (heartbeats.select("ts")
             .withColumn("prev_ts", F.lag("ts").over(w))
@@ -101,13 +101,13 @@ def find_gaps(heartbeats: DataFrame, max_gap_s: float) -> DataFrame:
 
 
 def unseen_gaps(gaps: DataFrame, known: DataFrame | None) -> DataFrame:
-    """Huecos que no estaban registrados en gold/dq_gaps: cada hueco alerta una sola vez."""
+    """Gaps not yet recorded in gold/dq_gaps: each gap alerts only once."""
     if known is None:
         return gaps
     return gaps.join(known.select("gap_start"), "gap_start", "left_anti")
 
 
-# --- evaluación (pura) -------------------------------------------------------
+# --- evaluation (pure) -------------------------------------------------------
 
 def _secs(a: datetime, b: datetime) -> float:
     return (a - b).total_seconds()
@@ -129,13 +129,13 @@ def evaluate(
     dlq_count: int,
     t: Thresholds = Thresholds(),
 ) -> list[CheckResult]:
-    """Corre todos los checks. `now` y los timestamps son UTC sin tzinfo (como los da Spark)."""
+    """Run every check. `now` and the timestamps are UTC without tzinfo (as Spark returns them)."""
     now = _naive_utc(now)
     out: list[CheckResult] = []
 
-    # 1. ¿El productor está vivo?
+    # 1. Is the producer alive?
     last = heartbeats.agg(F.max("ts").alias("m")).first()["m"]
-    # max(0, ...): un heartbeat puede llegar mientras corre el check y quedar "en el futuro"
+    # max(0, ...): a heartbeat can arrive while the check runs and land "in the future"
     silence = max(0.0, _secs(now, last)) if last else None
     out.append(CheckResult(
         "producer_alive", "critical",
@@ -144,7 +144,7 @@ def evaluate(
         details={"last_heartbeat": str(last) if last else None},
     ))
 
-    # 2. Ciclos con error en la última hora
+    # 2. Failed cycles in the last hour
     hour = heartbeats.where(F.col("ts") >= F.lit(now - timedelta(hours=1)))
     agg = hour.agg(F.count("*").alias("n"),
                    F.sum(F.when(F.col("status") == "error", 1).otherwise(0)).alias("err")).first()
@@ -158,7 +158,7 @@ def evaluate(
                  "last_error": last_err["error"] if last_err else None},
     ))
 
-    # 3. Huecos de ingesta recientes
+    # 3. Recent ingestion gaps
     recent = gaps.where(F.col("gap_end") >= F.lit(now - timedelta(hours=t.gap_lookback_h)))
     rows = recent.orderBy(F.col("duration_s").desc()).limit(5).collect()
     worst = rows[0]["duration_s"] if rows else 0.0
@@ -168,7 +168,7 @@ def evaluate(
                            "minutes": round(r["duration_s"] / 60, 1)} for r in rows]},
     ))
 
-    # 4. ¿El feed de ECOBICI está fresco?
+    # 4. Is the ECOBICI feed fresh?
     last_ok = (heartbeats.where(F.col("status") == "ok").orderBy(F.col("ts").desc())
                .select("feed_age_s").first())
     age = last_ok["feed_age_s"] if last_ok else None
@@ -177,9 +177,9 @@ def evaluate(
         observed=age, threshold=t.source_age_s, details={},
     ))
 
-    # 5. ¿Spark va al día con Kafka?
+    # 5. Is Spark keeping up with Kafka?
     if kafka_status_max_ts is None:
-        lag, ok = 0.0, True  # Kafka sin mensajes recientes: nada que procesar
+        lag, ok = 0.0, True  # no recent messages in Kafka: nothing to process
     elif bronze_max_kafka_ts is None:
         lag, ok = None, False
     else:
@@ -190,13 +190,13 @@ def evaluate(
         details={"kafka_max_ts": str(kafka_status_max_ts), "bronze_max_ts": str(bronze_max_kafka_ts)},
     ))
 
-    # 6. Duplicados en silver (el MERGE debería dejarlos en 0)
+    # 6. Duplicates in silver (the MERGE should keep this at 0)
     dups = (silver_recent.groupBy("station_id", "last_reported_ts").count()
             .where("count > 1").count())
     out.append(CheckResult("silver_duplicates", "critical", passed=dups == 0,
                            observed=float(dups), threshold=0.0, details={}))
 
-    # 7. Valores inválidos en silver
+    # 7. Invalid values in silver
     bad = silver_recent.where(
         F.col("num_bikes_available").isNull() | F.col("num_docks_available").isNull()
         | (F.col("num_bikes_available") < 0) | (F.col("num_docks_available") < 0)
@@ -205,7 +205,7 @@ def evaluate(
                            observed=float(bad), threshold=0.0,
                            details={"rows_checked": silver_recent.count()}))
 
-    # 8. Bicis + anclajes mayor que la capacidad
+    # 8. Bikes + docks above capacity
     over = current.where(
         F.col("capacity").isNotNull()
         & ((F.col("num_bikes_available") + F.col("num_docks_available"))
@@ -217,7 +217,7 @@ def evaluate(
                            observed=float(n_over), threshold=0.0,
                            details={"stations": over_ids}))
 
-    # 9. Estaciones sin catálogo
+    # 9. Stations without a catalog entry
     orphans = current.where(F.col("name").isNull())
     n_orph = orphans.count()
     out.append(CheckResult("orphan_stations", "warning", passed=n_orph == 0,
@@ -225,7 +225,7 @@ def evaluate(
                            details={"stations": [r["station_id"] for r in
                                                  orphans.select("station_id").limit(10).collect()]}))
 
-    # 10. Estaciones activas que llevan mucho sin reportar
+    # 10. Active stations that have not reported in a long time
     stale = current.where(
         (F.col("is_installed") == 1) & (F.col("is_renting") == 1)
         & (F.col("last_reported_ts") < F.lit(now - timedelta(hours=t.stale_station_h)))
@@ -239,7 +239,7 @@ def evaluate(
                                "last_reported": str(r["last_reported_ts"])} for r in sample.collect()]},
     ))
 
-    # 11. Mensajes en la dead letter queue
+    # 11. Messages in the dead-letter queue
     out.append(CheckResult("dlq_messages", "warning", passed=dlq_count == 0,
                            observed=float(dlq_count), threshold=0.0, details={}))
     return out
@@ -260,7 +260,7 @@ def _read_kafka(spark: SparkSession, servers: str, topic: str, since_ms: int) ->
             .option("kafka.bootstrap.servers", servers)
             .option("subscribe", topic)
             .option("startingTimestamp", str(since_ms))
-            # si no hay mensajes posteriores a since_ms, empieza al final en vez de fallar
+            # with no messages after since_ms, start at the end instead of failing
             .option("startingOffsetsByTimestampStrategy", "latest")
             .option("endingOffsets", "latest")
             .load())
@@ -300,7 +300,7 @@ def run_quality(spark: SparkSession, settings, lookback_h: int = 24,
                        bronze_max_kafka_ts=bronze_max, silver_recent=silver_recent,
                        current=current, dlq_count=dlq_count, t=t)
 
-    # Resultados (append) y huecos (MERGE por gap_start: se registra cada hueco una vez)
+    # Results (append) and gaps (MERGE on gap_start: each gap is recorded once)
     run_id = str(uuid.uuid4())
     spark.createDataFrame(to_rows(results, run_id, now), DQ_RESULTS) \
         .write.format("delta").mode("append").save(p.gold_dq_results)

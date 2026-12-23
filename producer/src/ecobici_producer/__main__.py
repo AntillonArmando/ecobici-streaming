@@ -1,4 +1,4 @@
-"""Loop principal: consulta el feed GBFS y publica en Redpanda."""
+"""Main loop: polls the GBFS feed and publishes to Redpanda."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ stop = threading.Event()
 
 
 def _handle_signal(signum, _frame) -> None:
-    log.info("Señal %s recibida, cerrando...", signal.Signals(signum).name)
+    log.info("Signal %s received, shutting down...", signal.Signals(signum).name)
     stop.set()
 
 
@@ -42,7 +42,7 @@ def run(settings: Settings) -> None:
                     info, sink, settings.topic_station_information, settings.topic_dlq
                 )
                 last_info_refresh = started
-                log.info("station_information: %d publicadas, %d inválidas",
+                log.info("station_information: %d published, %d invalid",
                          s.published, s.invalid)
 
             status = client.fetch("station_status")
@@ -53,8 +53,8 @@ def run(settings: Settings) -> None:
             )
             lag = int(time.time()) - status.last_updated
             log.info(
-                "station_status: %d recibidas, %d publicadas, %d sin cambio, %d inválidas "
-                "| antigüedad del feed %ds | entregados %d, fallidos %d",
+                "station_status: %d received, %d published, %d unchanged, %d invalid "
+                "| feed age %ds | delivered %d, failed %d",
                 s.received, s.published, s.skipped_unchanged, s.invalid,
                 lag, sink.delivered, sink.failed,
             )
@@ -63,21 +63,21 @@ def run(settings: Settings) -> None:
                 skipped_unchanged=s.skipped_unchanged, invalid=s.invalid,
                 feed_last_updated=status.last_updated,
             ))
-            # Respeta el ttl del feed: no tiene sentido consultar antes de que cambie
+            # Respect the feed's ttl: there is no point in polling before it changes
             wait = max(settings.poll_interval_seconds, status.ttl)
 
         except (requests.RequestException, GBFSError, ValueError) as exc:
-            log.warning("Error consultando GBFS (%s); se reintenta en el siguiente ciclo", exc)
+            log.warning("GBFS request failed (%s); retrying in the next cycle", exc)
             sink.send(settings.topic_heartbeat, "producer",
                       heartbeat(status="error", error=f"{type(exc).__name__}: {exc}"[:500]))
             if isinstance(exc, GBFSError):
-                client.reset()  # fuerza redescubrimiento por si cambiaron las URLs
+                client.reset()  # force rediscovery in case the URLs changed
 
         elapsed = time.monotonic() - started
         stop.wait(max(0.0, wait - elapsed))
 
     pending = sink.flush()
-    log.info("Productor detenido. Mensajes pendientes sin entregar: %d", pending)
+    log.info("Producer stopped. Undelivered messages: %d", pending)
 
 
 def main() -> None:
@@ -88,7 +88,7 @@ def main() -> None:
     )
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
-    log.info("Iniciando productor contra %s", settings.kafka_bootstrap_servers)
+    log.info("Starting producer against %s", settings.kafka_bootstrap_servers)
     run(settings)
 
 

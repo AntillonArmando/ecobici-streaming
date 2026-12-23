@@ -1,4 +1,4 @@
-"""Validación de registros GBFS y armado del envelope que va a Kafka."""
+"""GBFS record validation and the envelope sent to Kafka."""
 
 from __future__ import annotations
 
@@ -21,33 +21,33 @@ class ValidationResult:
 
 
 def validate_status(s: dict[str, Any]) -> ValidationResult:
-    errors = [f"falta {k}" for k in STATUS_REQUIRED if k not in s]
+    errors = [f"missing {k}" for k in STATUS_REQUIRED if k not in s]
     for k in ("num_bikes_available", "num_docks_available", "num_bikes_disabled",
               "num_docks_disabled", "num_ebikes_available"):
         v = s.get(k)
         if v is not None and (not isinstance(v, int) or isinstance(v, bool) or v < 0):
-            errors.append(f"{k} inválido: {v!r}")
+            errors.append(f"invalid {k}: {v!r}")
     lr = s.get("last_reported")
     if lr is not None and (not isinstance(lr, (int, float)) or lr <= 0):
-        errors.append(f"last_reported inválido: {lr!r}")
+        errors.append(f"invalid last_reported: {lr!r}")
     return ValidationResult(ok=not errors, errors=errors)
 
 
 def validate_information(s: dict[str, Any]) -> ValidationResult:
-    errors = [f"falta {k}" for k in INFO_REQUIRED if k not in s]
+    errors = [f"missing {k}" for k in INFO_REQUIRED if k not in s]
     lat, lon = s.get("lat"), s.get("lon")
     if isinstance(lat, (int, float)) and not -90 <= lat <= 90:
-        errors.append(f"lat fuera de rango: {lat}")
+        errors.append(f"lat out of range: {lat}")
     if isinstance(lon, (int, float)) and not -180 <= lon <= 180:
-        errors.append(f"lon fuera de rango: {lon}")
+        errors.append(f"lon out of range: {lon}")
     cap = s.get("capacity")
     if cap is not None and (not isinstance(cap, int) or cap < 0):
-        errors.append(f"capacity inválido: {cap!r}")
+        errors.append(f"invalid capacity: {cap!r}")
     return ValidationResult(ok=not errors, errors=errors)
 
 
 def envelope(event_type: str, payload: dict[str, Any], feed_last_updated: int) -> dict[str, Any]:
-    """Metadatos comunes. event_time = cuándo pasó; ingested_at = cuándo lo vimos."""
+    """Common metadata. event_time = when it happened; ingested_at = when we saw it."""
     event_time = payload.get("last_reported") or feed_last_updated
     return {
         "event_id": str(uuid.uuid4()),
@@ -81,7 +81,7 @@ def heartbeat(
     feed_last_updated: int | None = None,
     error: str | None = None,
 ) -> dict[str, Any]:
-    """Latido por ciclo. Permite distinguir "no hubo cambios" de "el productor no corrió"."""
+    """One heartbeat per cycle. Tells "nothing changed" apart from "the producer was not running"."""
     now = time.time()
     return {
         "event_id": str(uuid.uuid4()),
@@ -101,7 +101,7 @@ def heartbeat(
 
 
 class ChangeTracker:
-    """Recuerda el último last_reported por estación para no reenviar duplicados."""
+    """Remembers the latest last_reported per station to avoid sending duplicates."""
 
     def __init__(self) -> None:
         self._seen: dict[str, int] = {}

@@ -1,4 +1,4 @@
-"""Lógica de un ciclo de publicación, separada del loop para poder probarla."""
+"""Logic of one publishing cycle, kept apart from the loop so it can be tested."""
 
 from __future__ import annotations
 

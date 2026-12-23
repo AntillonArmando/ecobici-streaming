@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   producer:
-    name: Productor (Python)
+    name: Producer (Python)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -31,7 +31,7 @@ jobs:
       - run: python -m pytest -q
 
   spark:
-    name: Spark (transformaciones y calidad)
+    name: Spark (transformations and quality)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -53,7 +53,7 @@ jobs:
       - run: python -m pytest -q
 
   airflow:
-    name: Airflow (DAGs y alertas)
+    name: Airflow (DAGs and alerts)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -68,12 +68,12 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Instalar Airflow con constraints oficiales
+      - name: Install Airflow with the official constraints
         run: |
           pip install "apache-airflow==${AIRFLOW_VERSION}" pytest \
             --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-3.12.txt"
       - run: airflow db migrate
-      - name: Pruebas (Spark reemplazado por un stub)
+      - name: Tests (Spark replaced by a stub)
         run: python -m pytest -q tests
         env:
           PYTHONPATH: dags:tests/stub
@@ -92,13 +92,13 @@ jobs:
           cache: pip
           cache-dependency-path: dashboard/requirements.txt
       - run: pip install -r requirements.txt pytest
-      - name: Pruebas en UTC y en hora de CDMX
+      - name: Tests in UTC and in Mexico City time
         run: |
           TZ=UTC python -m pytest -q
           TZ=America/Mexico_City python -m pytest -q
 
   compose:
-    name: Docker Compose válido
+    name: Docker Compose is valid
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

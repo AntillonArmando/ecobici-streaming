@@ -1,6 +1,6 @@
 FROM python:3.11-slim-bookworm
 
-# Java 17 para Spark 3.5; procps porque los scripts de Spark usan "ps"
+# Java 17 for Spark 3.5; procps because Spark's scripts call "ps"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openjdk-17-jre-headless procps \
  && rm -rf /var/lib/apt/lists/* \
@@ -19,13 +19,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src/ ./src/
 
-# Usuario sin privilegios. /data se crea aquí para que el volumen herede el dueño.
+# Unprivileged user. /data is created here so the volume inherits its owner.
 RUN useradd --create-home --uid 10001 app \
  && mkdir -p /opt/ivy /data \
  && chown -R app:app /opt/ivy /data
 USER app
 
-# Descarga los JARs de Delta y Kafka una sola vez, en el build
+# Download the Delta and Kafka JARs once, at build time
 RUN python -m ecobici_spark.warmup
 
 CMD ["python", "-m", "ecobici_spark"]

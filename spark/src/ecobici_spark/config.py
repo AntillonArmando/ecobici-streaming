@@ -11,7 +11,7 @@ class Paths:
     def _p(self, *parts: str) -> str:
         return "/".join([self.root.rstrip("/"), *parts])
 
-    # Tablas
+    # Tables
     @property
     def bronze_events(self) -> str:
         return self._p("lake", "bronze", "events")
@@ -44,7 +44,7 @@ class Paths:
     def gold_dq_gaps(self) -> str:
         return self._p("lake", "gold", "dq_gaps")
 
-    # Checkpoints de Structured Streaming
+    # Structured Streaming checkpoints
     def checkpoint(self, query: str) -> str:
         return self._p("checkpoints", query)
 

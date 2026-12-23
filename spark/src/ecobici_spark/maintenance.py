@@ -1,8 +1,8 @@
-"""Mantenimiento de tablas Delta: compactación (OPTIMIZE) y limpieza (VACUUM).
+"""Delta table maintenance: compaction (OPTIMIZE) and cleanup (VACUUM).
 
-Spark escribe un micro-batch cada 30-60 s, lo que deja miles de archivos
-pequeños por día. OPTIMIZE los junta y VACUUM borra los que ya no usa ninguna
-versión dentro del periodo de retención.
+Spark writes a micro-batch every 30-60 s, which leaves thousands of small files
+per day. OPTIMIZE merges them, and VACUUM deletes the ones no version within the
+retention period uses anymore.
 """
 
 from __future__ import annotations
@@ -22,16 +22,16 @@ log = logging.getLogger(__name__)
 class Target:
     name: str
     path: str
-    # Predicado sobre columnas de partición. Las particiones de "hoy" se dejan
-    # en paz para no competir con el streaming que sigue escribiendo en ellas.
+    # Predicate on partition columns. Today's partitions are left alone so this
+    # does not compete with the stream that is still writing to them.
     where: str | None = None
 
 
 def targets(p: Paths) -> list[Target]:
     return [
         Target("bronze_events", p.bronze_events, "ingest_date < current_date()"),
-        # silver recibe MERGE: se compactan particiones de hace 2+ días para evitar
-        # conflictos de concurrencia con el streaming (ConcurrentDeleteReadException)
+        # silver receives MERGEs: only partitions 2+ days old are compacted, to avoid
+        # concurrency conflicts with the stream (ConcurrentDeleteReadException)
         Target("silver_station_status", p.silver_status, "event_date < date_sub(current_date(), 1)"),
         Target("gold_system_timeseries", p.gold_system_ts),
         Target("gold_station_activity_15m", p.gold_activity_15m),
@@ -54,7 +54,7 @@ def optimize(spark: SparkSession, p: Paths) -> dict[str, dict]:
 
 
 def vacuum(spark: SparkSession, p: Paths, retain_hours: int = 168) -> list[str]:
-    """Retención de 7 días: los streams y el time travel pueden leer una semana atrás."""
+    """7-day retention: streams and time travel can read one week back."""
     done = []
     for path in [p.bronze_events, p.silver_status, p.silver_information, p.gold_current,
                  p.gold_system_ts, p.gold_activity_15m, p.gold_dq_results, p.gold_dq_gaps]:
@@ -66,7 +66,7 @@ def vacuum(spark: SparkSession, p: Paths, retain_hours: int = 168) -> list[str]:
 
 
 def table_stats(spark: SparkSession, p: Paths) -> dict[str, dict]:
-    """Número de archivos y tamaño por tabla, para ver el efecto de OPTIMIZE."""
+    """File count and size per table, to see the effect of OPTIMIZE."""
     out = {}
     for name, path in [("bronze_events", p.bronze_events), ("silver_station_status", p.silver_status),
                        ("gold_station_activity_15m", p.gold_activity_15m)]:

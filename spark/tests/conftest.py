@@ -1,7 +1,7 @@
 import os
 import time
 
-# PySpark convierte los timestamps a la zona del proceso de Python al hacer collect().
-# Fijamos UTC para que las pruebas no dependan de la máquina donde corren.
+# PySpark converts timestamps to the Python process time zone on collect().
+# Pin UTC so the tests do not depend on the machine they run on.
 os.environ["TZ"] = "UTC"
 time.tzset()

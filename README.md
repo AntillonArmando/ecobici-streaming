@@ -224,7 +224,7 @@ Processing
 - Silver is idempotent: when the producer restarts it republishes all stations, and an insert-only MERGE on `(station_id, last_reported_ts)` drops the duplicates without keeping state in Spark. An explicit `event_date` predicate keeps the MERGE limited to the partitions in each batch.
 - Windows use event time (`last_reported`), not processing time. A 1-hour watermark bounds the state; anything later than that is still kept in silver.
 - `station_current` only moves forward: a late event never overwrites a newer state.
-- `foreachBatch` writes use `txnAppId`/`txnVersion`, so if Spark retries a micro-batch, Delta ignores the duplicate write.
+- `foreachBatch` is at-least-once, so every write inside it is idempotent. The MERGE targets are idempotent by key; the one append (`system_timeseries`) uses `txnAppId`/`txnVersion`, so if Spark retries a micro-batch, Delta ignores the repeated write.
 - Boolean flags such as `is_installed` are read as strings and normalized, because GBFS versions encode them differently (`1`/`0` or `true`/`false`).
 - The dashboard reads the gold tables with delta-rs, starts in seconds and mounts the lake read-only.
 - Containers run as non-root users, and connector JARs are downloaded at build time so startup does not depend on Maven Central.
