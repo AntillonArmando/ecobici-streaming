@@ -1,10 +1,25 @@
-# ECOBICI Streaming
+<h1 align="center">ECOBICI Streaming</h1>
 
-[![CI](https://github.com/AntillonArmando/ecobici-streaming/actions/workflows/ci.yml/badge.svg)](https://github.com/AntillonArmando/ecobici-streaming/actions/workflows/ci.yml)
+<p align="center">
+  Real-time data pipeline for Mexico City's public bike-share system, built on its live GBFS feed.
+</p>
+
+<p align="center">
+  <a href="https://github.com/AntillonArmando/ecobici-streaming/actions/workflows/ci.yml"><img src="https://github.com/AntillonArmando/ecobici-streaming/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/Spark-3.5-E25A1C?logo=apachespark&logoColor=white" alt="Spark">
+  <img src="https://img.shields.io/badge/Delta%20Lake-3.2-003366" alt="Delta Lake">
+  <img src="https://img.shields.io/badge/Redpanda-Kafka%20API-E2401B" alt="Redpanda">
+  <img src="https://img.shields.io/badge/Airflow-3.4-017CEE?logo=apacheairflow&logoColor=white" alt="Airflow">
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker">
+  <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
+</p>
 
 A real-time data pipeline for Mexico City's public bike-share system (ECOBICI), built on its public [GBFS](https://gbfs.org/) feed. A Python producer polls the feed every 30 seconds and publishes station changes to Kafka (Redpanda). Spark Structured Streaming processes them into a Delta Lake lakehouse (bronze, silver and gold layers). Apache Airflow runs hourly data quality checks and daily table maintenance, and a Streamlit dashboard shows the current state of the system.
 
 Stack: Python, Redpanda (Kafka API), Spark 3.5 Structured Streaming, Delta Lake 3.2, Apache Airflow 3.4, Streamlit, Docker Compose, GitHub Actions.
+
+**Contents:** [Architecture](#architecture) · [Running it locally](#running-it-locally) · [Measured performance](#measured-performance) · [Kafka topics](#kafka-topics) · [Delta tables](#delta-tables) · [Data quality](#data-quality) · [Design decisions](#design-decisions) · [Testing](#testing) · [Lessons learned](#lessons-learned) · [Roadmap](#roadmap)
 
 ![Dashboard demo](docs/img/demo.gif)
 
